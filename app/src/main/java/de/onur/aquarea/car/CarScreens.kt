@@ -53,19 +53,20 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
     }
 
     /**
-     * Änderung nachvollziehbar senden: Rückmeldung bei jedem Schritt (wird gesendet, gesendet,
-     * bestätigt / nicht bestätigt / Fehler) und Eintrag im Änderungsprotokoll.
+     * Änderung vormerken und nachvollziehbar senden: Sie geht erst an die Pumpe, wenn 2 s lang keine
+     * weitere Eingabe für dieselbe Einstellung ([key]) kam ([de.onur.aquarea.Repository.queue]). Bis dahin
+     * zeigt die Anzeige den neuen Wert. Rückmeldung bei jedem Schritt und Eintrag im Änderungsprotokoll.
      */
     protected fun send(
+        key: String,
         what: String,
         target: String,
         read: (HeatPumpStatus) -> String?,
         action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
-        after: () -> Unit = {},
     ) {
         val app = carContext.applicationContext
-        background({
-            repo.tracked("Auto", what, target, read, action) { e ->
+        repo.queue(key, "Auto", what, target, read, action,
+            onStep = { e ->
                 main.post {
                     toast(when (e.result) {
                         ChangeLog.Result.SENDING -> "$what → $target: wird gesendet …"
@@ -77,9 +78,15 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
                     }
                     if (lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) invalidate()
                 }
-            }
-        }) { after() }
+            },
+            onDone = { main.post { if (lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) invalidate() } },
+        )
+        invalidate()
     }
+
+    protected fun pending(key: String): String? = repo.pendingTarget(key)
+
+    protected fun pendingBool(key: String, current: Boolean) = pending(key)?.let { it == "ein" } ?: current
 
     protected fun toast(text: String) = CarToast.makeText(carContext, text, CarToast.LENGTH_SHORT).show()
 
@@ -171,16 +178,16 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
                     else -> R.drawable.ic_ui_flame
                 }, 0xFFFF9A4D.toInt()),
             ) { StatusScreen(carContext) })
-            .addItem(setting("Betriebsart", s.operation.label, tinted(R.drawable.ic_ui_sun, 0xFFFFC14D.toInt())) { ModeScreen(carContext) })
+            .addItem(setting("Betriebsart", pending("mode") ?: s.operation.label, tinted(R.drawable.ic_ui_sun, 0xFFFFC14D.toInt())) { ModeScreen(carContext) })
         if (zone != null) {
-            val set = if (s.mode.isCooling) zone.coolSet else zone.heatSet
+            val set = pending("zone-${zone.id}")?.toIntOrNull() ?: if (s.mode.isCooling) zone.coolSet else zone.heatSet
             val unit = if (zone.isOffset) "Verschiebung ${set ?: "–"}" else "Soll ${t(set)}"
             list.addItem(setting(zone.name, "$unit · Ist ${t(zone.temperatureNow)}", tinted(R.drawable.ic_ui_home, 0xFF3FD6C6.toInt())) { TemperatureScreen(carContext, Target.ZONE) })
         }
         s.tank?.let { tank ->
             list.addItem(setting(
                 "Warmwasser" + if (tank.on) "" else " (aus)",
-                "Soll ${t(tank.heatSet)} · Ist ${t(tank.temperatureNow)}",
+                "Soll ${t(pending("tank-set")?.toIntOrNull() ?: tank.heatSet)} · Ist ${t(tank.temperatureNow)}",
                 tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt()),
             ) { TemperatureScreen(carContext, Target.TANK) })
         }
@@ -232,7 +239,7 @@ class StatusScreen(carContext: CarContext) : LwpScreen(carContext) {
 }
 
 /** Auswahlliste mit einem markierten Eintrag (Betriebsart, Leise, Powerful). */
-abstract class ChoiceScreen<T>(carContext: CarContext, private val title: String) : LwpScreen(carContext) {
+abstract class ChoiceScreen<T>(carContext: CarContext, private val title: String, private val key: String) : LwpScreen(carContext) {
     abstract fun options(s: HeatPumpStatus): List<T>
     abstract fun label(o: T): String
     abstract fun selected(s: HeatPumpStatus): T
@@ -241,18 +248,19 @@ abstract class ChoiceScreen<T>(carContext: CarContext, private val title: String
     override fun onGetTemplate(): Template {
         val s = status ?: return ListTemplate.Builder().setTitle(title).setLoading(true).build()
         val opts = options(s)
+        val shown = pending(key)?.let { p -> opts.firstOrNull { label(it) == p } } ?: selected(s)
         val list = ItemList.Builder()
         opts.forEach { list.addItem(Row.Builder().setTitle(label(it)).build()) }
         list.setOnSelectedListener { i ->
             val o = opts[i]
-            if (o != selected(s)) send(title, label(o), { label(selected(it)) }, apply(o)) { screenManager.pop() }
+            if (o != shown) send(key, title, label(o), { label(selected(it)) }, apply(o))
         }
-        list.setSelectedIndex(opts.indexOf(selected(s)).coerceAtLeast(0))
+        list.setSelectedIndex(opts.indexOf(shown).coerceAtLeast(0))
         return ListTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK).setSingleList(list.build()).build()
     }
 }
 
-class ModeScreen(carContext: CarContext) : ChoiceScreen<Operation>(carContext, "Betriebsart") {
+class ModeScreen(carContext: CarContext) : ChoiceScreen<Operation>(carContext, "Betriebsart", "mode") {
     override fun options(s: HeatPumpStatus) =
         listOf(Operation.HEAT_AND_WATER, Operation.HEAT, Operation.WATER, Operation.COOL_AND_WATER, Operation.COOL)
             .filter { s.coolingSupported || !it.cooling }
@@ -262,14 +270,14 @@ class ModeScreen(carContext: CarContext) : ChoiceScreen<Operation>(carContext, "
         { c, p, cur -> c.setOperation(p, cur, o) }
 }
 
-class QuietScreen(carContext: CarContext) : ChoiceScreen<Int>(carContext, "Leise-Modus") {
+class QuietScreen(carContext: CarContext) : ChoiceScreen<Int>(carContext, "Leise-Modus", "quiet") {
     override fun options(s: HeatPumpStatus) = listOf(0, 1, 2, 3)
     override fun label(o: Int) = if (o == 0) "Aus" else "Stufe $o"
     override fun selected(s: HeatPumpStatus) = s.quietMode
     override fun apply(o: Int): (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit = { c, p, _ -> c.setQuietMode(p, o) }
 }
 
-class PowerfulScreen(carContext: CarContext) : ChoiceScreen<PowerfulTime>(carContext, "Powerful") {
+class PowerfulScreen(carContext: CarContext) : ChoiceScreen<PowerfulTime>(carContext, "Powerful", "powerful") {
     override fun options(s: HeatPumpStatus) = PowerfulTime.entries.toList()
     override fun label(o: PowerfulTime) = o.label
     override fun selected(s: HeatPumpStatus) = PowerfulTime.fromApi(s.powerful)
@@ -278,11 +286,8 @@ class PowerfulScreen(carContext: CarContext) : ChoiceScreen<PowerfulTime>(carCon
 
 enum class Target { ZONE, TANK }
 
-/** Solltemperatur mit − / +; gesendet wird 1,5 s nach dem letzten Tippen. */
+/** Solltemperatur mit − / +; gesendet wird, wenn 2 s lang nicht mehr getippt wurde. */
 class TemperatureScreen(carContext: CarContext, private val target: Target) : LwpScreen(carContext) {
-    private var pending: Int? = null
-    private val sendLater = Runnable { commit() }
-
     private data class Range(val name: String, val set: Int?, val min: Int, val max: Int, val now: Int?, val offset: Boolean)
 
     private fun range(s: HeatPumpStatus): Range? = when (target) {
@@ -293,38 +298,36 @@ class TemperatureScreen(carContext: CarContext, private val target: Target) : Lw
         Target.TANK -> s.tank?.let { Range("Warmwasser", it.heatSet, it.heatMin ?: 40, it.heatMax ?: 65, it.temperatureNow, false) }
     }
 
-    private fun step(delta: Int) {
-        val r = status?.let(::range) ?: return
-        val base = pending ?: r.set ?: return
-        pending = (base + delta).coerceIn(r.min, r.max)
-        main.removeCallbacks(sendLater)
-        main.postDelayed(sendLater, 1500)
-        invalidate()
-    }
+    /** Gleicher Schlüssel wie in der Handy-App, damit beide dieselbe Eingabe entprellen. */
+    private fun key(s: HeatPumpStatus) = if (target == Target.TANK) "tank-set" else "zone-${s.zones.firstOrNull()?.id ?: 1}"
 
-    private fun commit() {
-        val value = pending ?: return
+    private fun step(delta: Int) {
         val s = status ?: return
+        val r = range(s) ?: return
+        val base = pending(key(s))?.toIntOrNull() ?: r.set ?: return
+        val value = (base + delta).coerceIn(r.min, r.max)
         val cooling = s.mode.isCooling
         val zoneId = s.zones.firstOrNull()?.id
         val what = if (target == Target.TANK) "Warmwasser-Soll" else "${s.zones.firstOrNull()?.name ?: "Zone"}-Soll"
-        send(what, value.toString(), { st -> range(st)?.set?.toString() }, action = { c, p, _ ->
+        send(key(s), what, value.toString(), { st -> range(st)?.set?.toString() }, action = { c, p, _ ->
             when (target) {
                 Target.ZONE -> c.setZoneTemperature(p, zoneId ?: 1, value, cooling)
                 Target.TANK -> c.setTankTemperature(p, value)
             }
         })
-        pending = null
     }
 
     override fun onGetTemplate(): Template {
         val s = status
-        val r = s?.let(::range)
             ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Solltemperatur").build()
-        val shown = pending ?: r.set
+        val r = range(s)
+            ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Solltemperatur").build()
+        val k = s.let { key(it) }
+        val waiting = pending(k) != null
+        val shown = pending(k)?.toIntOrNull() ?: r.set
         val value = if (r.offset) "${if ((shown ?: 0) > 0) "+" else ""}${shown ?: "–"}" else t(shown)
         val pane = Pane.Builder()
-            .addRow(row("Soll $value", if (pending != null) "wird gleich gesendet …" else "Bereich ${r.min} bis ${r.max}").build())
+            .addRow(row("Soll $value", if (waiting) "wird gleich gesendet …" else "Bereich ${r.min} bis ${r.max}").build())
             .addRow(row("Ist ${t(r.now)}", if (r.offset) "Heizkurve: Wert ist eine Verschiebung" else "").build())
             .addAction(Action.Builder().setTitle("−").setOnClickListener { step(-1) }.build())
             .addAction(Action.Builder().setTitle("+").setOnClickListener { step(+1) }.build())
@@ -361,19 +364,19 @@ class ExtrasScreen(carContext: CarContext) : LwpScreen(carContext) {
     override fun onGetTemplate(): Template {
         val s = status ?: return ListTemplate.Builder().setTitle("Weitere Funktionen").setLoading(true).build()
         val list = ItemList.Builder()
-            .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", s.forceHotWater, tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt())) { on ->
-                send("Warmwasser erzwingen", onOff(on), { onOff(it.forceHotWater) }, { c, p, _ -> c.setForceHotWater(p, on) })
+            .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", pendingBool("force", s.forceHotWater), tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt())) { on ->
+                send("force", "Warmwasser erzwingen", onOff(on), { onOff(it.forceHotWater) }, { c, p, _ -> c.setForceHotWater(p, on) })
             })
-            .addItem(setting("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}", tinted(R.drawable.ic_ui_quiet, 0xFFB69CFF.toInt())) { QuietScreen(carContext) })
-            .addItem(setting("Powerful", PowerfulTime.fromApi(s.powerful).label, tinted(R.drawable.ic_ui_bolt, 0xFFFFC14D.toInt())) { PowerfulScreen(carContext) })
-            .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", s.forceHeater, tinted(R.drawable.ic_ui_heater, 0xFFFF7A6B.toInt())) { on ->
-                send("Zusatzheizung", onOff(on), { onOff(it.forceHeater) }, { c, p, _ -> c.setForceHeater(p, on) })
+            .addItem(setting("Leise-Modus", pending("quiet") ?: if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}", tinted(R.drawable.ic_ui_quiet, 0xFFB69CFF.toInt())) { QuietScreen(carContext) })
+            .addItem(setting("Powerful", pending("powerful") ?: PowerfulTime.fromApi(s.powerful).label, tinted(R.drawable.ic_ui_bolt, 0xFFFFC14D.toInt())) { PowerfulScreen(carContext) })
+            .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", pendingBool("heater", s.forceHeater), tinted(R.drawable.ic_ui_heater, 0xFFFF7A6B.toInt())) { on ->
+                send("heater", "Zusatzheizung", onOff(on), { onOff(it.forceHeater) }, { c, p, _ -> c.setForceHeater(p, on) })
             })
-            .addItem(toggle("Urlaubsmodus", "", s.holidayTimer, tinted(R.drawable.ic_ui_holiday, 0xFF5AB8FF.toInt())) { on ->
-                send("Urlaubsmodus", onOff(on), { onOff(it.holidayTimer) }, { c, p, _ -> c.setHolidayTimer(p, on) })
+            .addItem(toggle("Urlaubsmodus", "", pendingBool("holiday", s.holidayTimer), tinted(R.drawable.ic_ui_holiday, 0xFF5AB8FF.toInt())) { on ->
+                send("holiday", "Urlaubsmodus", onOff(on), { onOff(it.holidayTimer) }, { c, p, _ -> c.setHolidayTimer(p, on) })
             })
-            .addItem(toggle("Wärmepumpe", if (s.on) "Ein" else "Aus", s.on, tinted(R.drawable.ic_ui_power, 0xFF3FD6C6.toInt())) { on ->
-                send("Wärmepumpe", onOff(on), { onOff(it.on) }, { c, p, _ -> c.setPower(p, on) })
+            .addItem(toggle("Wärmepumpe", if (pendingBool("power", s.on)) "Ein" else "Aus", pendingBool("power", s.on), tinted(R.drawable.ic_ui_power, 0xFF3FD6C6.toInt())) { on ->
+                send("power", "Wärmepumpe", onOff(on), { onOff(it.on) }, { c, p, _ -> c.setPower(p, on) })
             })
             .build()
         return ListTemplate.Builder().setTitle("Weitere Funktionen").setHeaderAction(Action.BACK).setSingleList(list).build()

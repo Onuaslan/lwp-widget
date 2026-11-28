@@ -7,6 +7,11 @@ import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
 import de.onur.aquarea.api.NeedsLoginException
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** Verbindet API-Client, Speicher und Widget. Alle Methoden blockieren (nicht im Main-Thread aufrufen). */
 class Repository private constructor(private val context: Context) {
@@ -138,6 +143,50 @@ class Repository private constructor(private val context: Context) {
         }
     }
 
+    private class Pending(val target: String, val gen: Long)
+
+    private val pending = ConcurrentHashMap<String, Pending>()
+    private val generation = AtomicLong()
+    private val scheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(4)
+
+    /** Wert, der für diese Einstellung gerade noch auf das Senden wartet (oder gesendet wird), sonst null. */
+    fun pendingTarget(key: String): String? = pending[key]?.target
+
+    /**
+     * Änderung entprellt senden: Erst wenn [DEBOUNCE_MS] lang keine weitere Eingabe für dieselbe
+     * Einstellung ([key]) kam, wird der zuletzt eingegebene Wert gesendet. So kann man z. B. Leise-Stufe
+     * 1 → 2 → 3 oder Warmwasser 55 → 50 schnell durchtippen. Bis dahin zeigt [pendingTarget] den neuen Wert.
+     * Ist der Zielwert am Ende schon eingestellt, wird nichts gesendet. [onStep] bekommt die Zwischenschritte
+     * des Änderungsprotokolls, [onDone] das Endergebnis (null = nichts zu senden). Beide laufen in einem
+     * Hintergrund-Thread.
+     */
+    fun queue(
+        key: String,
+        source: String,
+        what: String,
+        target: String,
+        read: (HeatPumpStatus) -> String?,
+        action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
+        onStep: (ChangeLog.Entry) -> Unit = {},
+        onDone: (ChangeLog.Entry?) -> Unit = {},
+    ) {
+        val mine = Pending(target, generation.incrementAndGet())
+        pending[key] = mine
+        scheduler.schedule({
+            if (pending[key] !== mine) return@schedule // inzwischen kam eine neuere Eingabe
+            val entry = try {
+                val now = storage.status
+                if (now != null && read(now) == target) null // ist schon so eingestellt
+                else tracked(source, what, target, read, action, onStep)
+            } catch (_: Exception) {
+                null
+            } finally {
+                pending.remove(key, mine)
+            }
+            onDone(entry)
+        }, DEBOUNCE_MS, TimeUnit.MILLISECONDS)
+    }
+
     private fun installedComfortCloudVersion(): String? = runCatching {
         val pm = context.packageManager
         val info = if (Build.VERSION.SDK_INT >= 33) {
@@ -150,6 +199,9 @@ class Repository private constructor(private val context: Context) {
     }.getOrNull()
 
     companion object {
+        /** So lange muss Ruhe sein, bevor eine Änderung an die Pumpe geht. */
+        const val DEBOUNCE_MS = 2000L
+
         @Volatile
         private var instance: Repository? = null
 

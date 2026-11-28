@@ -194,6 +194,7 @@ class MainActivity : Activity() {
             return
         }
 
+        val powerOn = pendBool("power", status.on)
         // Hero: Was macht die Pumpe gerade, dazu Außen / Vorlauf / Warmwasser
         val act = status.activity
         val actIcon = when (act) {
@@ -221,8 +222,8 @@ class MainActivity : Activity() {
         })
         topText.addView(actRow)
         top.addView(topText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        top.addView(circleButton(R.drawable.ic_ui_power, if (status.on) 0x2EFFFFFF else 0x55FF6B3D, COL_TEXT) {
-            control("Wärmepumpe", onOff(!status.on), { onOff(it.on) }) { c, p, _ -> c.setPower(p, !status.on) }
+        top.addView(circleButton(R.drawable.ic_ui_power, if (powerOn) 0x2EFFFFFF else 0x55FF6B3D, COL_TEXT) {
+            control("power", "Wärmepumpe", onOff(!powerOn), { onOff(it.on) }) { c, p, _ -> c.setPower(p, !powerOn) }
         })
         hero.addView(top)
         val tiles = LinearLayout(this).apply {
@@ -251,7 +252,7 @@ class MainActivity : Activity() {
         content.addView(hero)
 
         // Betriebsart: alle Stufen wie am Panel und im Widget, aktive Art mit Farbverlauf
-        val activeOp = status.operation
+        val activeOp = pend("mode")?.let { l -> Operation.entries.firstOrNull { it.label == l } } ?: status.operation
         val opTiles = listOf(
             Triple(Operation.HEAT_AND_WATER, R.drawable.ic_ui_mode_heat_water, "Heizen + WW"),
             Triple(Operation.HEAT, R.drawable.ic_ui_mode_heat, "Heizen"),
@@ -259,15 +260,16 @@ class MainActivity : Activity() {
             Triple(Operation.COOL_AND_WATER, R.drawable.ic_ui_mode_cool_water, "Kühlen + WW"),
             Triple(Operation.COOL, R.drawable.ic_ui_mode_cool, "Kühlen"),
         ).filter { status.coolingSupported || !it.first.cooling }
+        val forceOn = pendBool("force", status.forceHotWater)
         val modeTiles = mutableListOf<View>()
         for ((op, res, label) in opTiles) {
             modeTiles += modeTile(res, label, op == activeOp) {
-                control("Betriebsart", op.label, { it.operation.label }) { c, p, s -> c.setOperation(p, s, op) }
+                control("mode", "Betriebsart", op.label, { it.operation.label }) { c, p, s -> c.setOperation(p, s, op) }
             }
         }
         status.tank?.let {
-            modeTiles += modeTile(R.drawable.ic_ui_mode_force, "Notbetrieb WW", status.forceHotWater) {
-                control("Notbetrieb WW", onOff(!status.forceHotWater), { onOff(it.forceHotWater) }) { c, p, _ -> c.setForceHotWater(p, !status.forceHotWater) }
+            modeTiles += modeTile(R.drawable.ic_ui_mode_force, "Notbetrieb WW", forceOn) {
+                control("force", "Notbetrieb WW", onOff(!forceOn), { onOff(it.forceHotWater) }) { c, p, _ -> c.setForceHotWater(p, !forceOn) }
             }
         }
         modeTiles.chunked(3).forEachIndexed { r, rowTiles ->
@@ -285,7 +287,7 @@ class MainActivity : Activity() {
         // Zonen
         for (zone in status.zones) {
             val cooling = status.mode.isCooling
-            val set = if (cooling) zone.coolSet else zone.heatSet
+            val set = pend("zone-${zone.id}")?.toIntOrNull() ?: if (cooling) zone.coolSet else zone.heatSet
             val min = (if (cooling) zone.coolMin else zone.heatMin) ?: -5
             val max = (if (cooling) zone.coolMax else zone.heatMax) ?: 5
             val setLabel = when {
@@ -297,43 +299,49 @@ class MainActivity : Activity() {
                 R.drawable.ic_ui_home, 0xFF8FD9D0.toInt(), "${zone.name} · Soll",
                 "Ist ${deg(zone.temperatureNow)}" + if (zone.isOffset) " · Heizkurve" else "",
                 setLabel, set != null, intArrayOf(0xFF3FD6C6.toInt(), 0xFFFFC14D.toInt()),
-                onMinus = { if (set != null && set > min) control("${zone.name}-Soll", "${set - 1}", zoneSet(zone.id, cooling)) { c, p, _ -> c.setZoneTemperature(p, zone.id, set - 1, cooling) } },
-                onPlus = { if (set != null && set < max) control("${zone.name}-Soll", "${set + 1}", zoneSet(zone.id, cooling)) { c, p, _ -> c.setZoneTemperature(p, zone.id, set + 1, cooling) } },
+                onMinus = { if (set != null && set > min) control("zone-${zone.id}", "${zone.name}-Soll", "${set - 1}", zoneSet(zone.id, cooling)) { c, p, _ -> c.setZoneTemperature(p, zone.id, set - 1, cooling) } },
+                onPlus = { if (set != null && set < max) control("zone-${zone.id}", "${zone.name}-Soll", "${set + 1}", zoneSet(zone.id, cooling)) { c, p, _ -> c.setZoneTemperature(p, zone.id, set + 1, cooling) } },
             ))
         }
 
         // Warmwasser
         status.tank?.let { tank ->
-            val set = tank.heatSet
+            val set = pend("tank-set")?.toIntOrNull() ?: tank.heatSet
+            val tankOn = pendBool("tank-power", tank.on)
             val card = settingCard(
                 R.drawable.ic_ui_drop, 0xFFFF8F7A.toInt(), "WW · Soll",
-                "Ist ${deg(tank.temperatureNow)}" + if (tank.on) "" else " · aus",
+                "Ist ${deg(tank.temperatureNow)}" + if (tankOn) "" else " · aus",
                 set?.let { "$it °" } ?: "–", set != null, intArrayOf(0xFFFFC14D.toInt(), 0xFFFF6B3D.toInt()),
-                onMinus = { if (set != null && set > (tank.heatMin ?: 40)) control("Warmwasser-Soll", "${set - 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set - 1) } },
-                onPlus = { if (set != null && set < (tank.heatMax ?: 65)) control("Warmwasser-Soll", "${set + 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set + 1) } },
+                onMinus = { if (set != null && set > (tank.heatMin ?: 40)) control("tank-set", "Warmwasser-Soll", "${set - 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set - 1) } },
+                onPlus = { if (set != null && set < (tank.heatMax ?: 65)) control("tank-set", "Warmwasser-Soll", "${set + 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set + 1) } },
             )
-            card.addView(pill(if (tank.on) "Warmwasser ausschalten" else "Warmwasser einschalten") {
-                control("Warmwasser", onOff(!tank.on), { onOff(it.tank?.on == true) }) { c, p, s -> c.setTankPower(p, s, !tank.on) }
+            card.addView(pill(if (tankOn) "Warmwasser ausschalten" else "Warmwasser einschalten") {
+                control("tank-power", "Warmwasser", onOff(!tankOn), { onOff(it.tank?.on == true) }) { c, p, s -> c.setTankPower(p, s, !tankOn) }
             }.also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) })
             content.addView(card)
         }
 
         // Weitere Funktionen: Leise, Powerful, Heizstab, Urlaub
         content.addView(text("Weitere Funktionen", bold = true).also { (it.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = dp(8) })
-        val quietNext = (status.quietMode + 1) % 4
-        val powerNext = PowerfulTime.entries[(PowerfulTime.fromApi(status.powerful).ordinal + 1) % PowerfulTime.entries.size]
+        fun quietText(v: Int) = if (v == 0) "Aus" else "Stufe $v"
+        val quietNow = pend("quiet")?.let { t -> (0..3).first { quietText(it) == t } } ?: status.quietMode
+        val quietNext = (quietNow + 1) % 4
+        val powerNow = pend("powerful")?.let { l -> PowerfulTime.entries.first { it.label == l } } ?: PowerfulTime.fromApi(status.powerful)
+        val powerNext = PowerfulTime.entries[(powerNow.ordinal + 1) % PowerfulTime.entries.size]
+        val heaterOn = pendBool("heater", status.forceHeater)
+        val holidayOn = pendBool("holiday", status.holidayTimer)
         val extraTiles = listOf(
-            modeTile(R.drawable.ic_ui_quiet, "Leise", status.quietMode > 0, 30, if (status.quietMode == 0) "Aus" else "Stufe ${status.quietMode}") {
-                control("Leise-Modus", if (quietNext == 0) "Aus" else "Stufe $quietNext", { if (it.quietMode == 0) "Aus" else "Stufe ${it.quietMode}" }) { c, p, _ -> c.setQuietMode(p, quietNext) }
+            modeTile(R.drawable.ic_ui_quiet, "Leise", quietNow > 0, 30, quietText(quietNow)) {
+                control("quiet", "Leise-Modus", quietText(quietNext), { quietText(it.quietMode) }) { c, p, _ -> c.setQuietMode(p, quietNext) }
             },
-            modeTile(R.drawable.ic_ui_bolt, "Powerful", status.powerful > 0, 30, PowerfulTime.fromApi(status.powerful).label) {
-                control("Powerful", powerNext.label, { PowerfulTime.fromApi(it.powerful).label }) { c, p, _ -> c.setPowerful(p, powerNext) }
+            modeTile(R.drawable.ic_ui_bolt, "Powerful", powerNow != PowerfulTime.OFF, 30, powerNow.label) {
+                control("powerful", "Powerful", powerNext.label, { PowerfulTime.fromApi(it.powerful).label }) { c, p, _ -> c.setPowerful(p, powerNext) }
             },
-            modeTile(R.drawable.ic_ui_heater, "Heizstab", status.forceHeater, 30, onOff(status.forceHeater)) {
-                control("Zusatzheizung", onOff(!status.forceHeater), { onOff(it.forceHeater) }) { c, p, _ -> c.setForceHeater(p, !status.forceHeater) }
+            modeTile(R.drawable.ic_ui_heater, "Heizstab", heaterOn, 30, onOff(heaterOn)) {
+                control("heater", "Zusatzheizung", onOff(!heaterOn), { onOff(it.forceHeater) }) { c, p, _ -> c.setForceHeater(p, !heaterOn) }
             },
-            modeTile(R.drawable.ic_ui_holiday, "Urlaub", status.holidayTimer, 30, onOff(status.holidayTimer)) {
-                control("Urlaubsmodus", onOff(!status.holidayTimer), { onOff(it.holidayTimer) }) { c, p, _ -> c.setHolidayTimer(p, !status.holidayTimer) }
+            modeTile(R.drawable.ic_ui_holiday, "Urlaub", holidayOn, 30, onOff(holidayOn)) {
+                control("holiday", "Urlaubsmodus", onOff(!holidayOn), { onOff(it.holidayTimer) }) { c, p, _ -> c.setHolidayTimer(p, !holidayOn) }
             },
         )
         extraTiles.chunked(2).forEachIndexed { r, rowTiles ->
@@ -381,25 +389,43 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Änderung senden und nachverfolgen; das Ergebnis steht danach im Änderungsprotokoll. */
+    private fun pend(key: String) = repo.pendingTarget(key)
+
+    private fun pendBool(key: String, current: Boolean) = pend(key)?.let { it == "ein" } ?: current
+
+    /**
+     * Änderung vormerken: Sie geht erst an die Pumpe, wenn 2 s lang nichts mehr getippt wurde
+     * (siehe [Repository.queue]). Die Anzeige zeigt den neuen Wert sofort, das Änderungsprotokoll
+     * nur den zuletzt gesendeten und sein Ergebnis.
+     */
     private fun control(
+        key: String,
         what: String,
         target: String,
         read: (HeatPumpStatus) -> String?,
         action: (de.onur.aquarea.api.ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
     ) {
-        toast("$what → $target: wird gesendet …")
-        background({
-            repo.tracked("Handy", what, target, read, action) { e ->
-                if (e.result == ChangeLog.Result.SENT) runOnUiThread {
-                    if (!isFinishing && !isDestroyed) { toast("$what → $target: gesendet, prüfe …"); render() }
+        repo.queue(key, "Handy", what, target, read, action,
+            onStep = { e ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    when (e.result) {
+                        ChangeLog.Result.SENDING -> toast("$what → $target: wird gesendet …")
+                        ChangeLog.Result.SENT -> toast("$what → $target: gesendet, prüfe …")
+                        else -> Unit
+                    }
+                    render()
                 }
-            }
-        }) { e ->
-            toast("$what → $target: ${e.summary}")
-            LwpWidgetProvider.renderAll(this)
-            render()
-        }
+            },
+            onDone = { e ->
+                runOnUiThread {
+                    if (e != null) toast("$what → $target: ${e.summary}")
+                    LwpWidgetProvider.renderAll(this)
+                    if (!isFinishing && !isDestroyed) render()
+                }
+            },
+        )
+        render()
     }
 
     private fun onOff(v: Boolean) = if (v) "ein" else "aus"
