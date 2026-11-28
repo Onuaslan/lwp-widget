@@ -5,18 +5,36 @@ plugins {
 
 android {
     namespace = "de.onur.aquarea"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "de.onur.aquarea.widget"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // Jede GitHub-Version bekommt eine eigene, steigende Versionsnummer. Sonst halten manche
         // Launcher (z.B. HyperOS) alte Widget-Daten im Cache und blenden das Widget aus.
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionCode = build
         versionName = "1.$build"
     }
+
+    // Zwei Varianten derselben App:
+    // - full: per Sideload (GitHub-APK), im Auto alle Funktionen inkl. Sollwerte
+    // - play: für den Play Store, im Auto nur, was Googles IoT-Regeln während der Fahrt erlauben
+    //   (Status, Verbrauch, Ein/Aus-Schalter). Eigene, feste Paket-ID, damit beide nebeneinander laufen.
+    flavorDimensions += "dist"
+    productFlavors {
+        create("full") {
+            dimension = "dist"
+            buildConfigField("boolean", "CAR_FULL_CONTROL", "true")
+        }
+        create("play") {
+            dimension = "dist"
+            applicationId = "de.onur.lwp"
+            buildConfigField("boolean", "CAR_FULL_CONTROL", "false")
+        }
+    }
+    buildFeatures { buildConfig = true }
 
     // Fester Schlüssel aus den Repo-Secrets: dann lässt sich jede neue Version einfach drüberinstallieren.
     // Ohne Secrets (z.B. lokal) wird mit dem Debug-Schlüssel signiert.

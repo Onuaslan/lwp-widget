@@ -30,17 +30,22 @@ jobs:
       - name: APK bauen
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        run: ./gradlew :app:assembleRelease
+        run: ./gradlew :app:assembleFullRelease :app:bundlePlayRelease
       - uses: actions/upload-artifact@v4
         with:
           name: LWP-Widget-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/full/release/*.apk
+      # Für die Play Console. Nur mit eigenem Schlüssel (Secrets) hochladbar, sonst Debug-signiert.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LWP-Play-AAB
+          path: app/build/outputs/bundle/playRelease/*.aab
       - name: APK als Download veröffentlichen (Release „latest“)
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/*.apk LWP-Widget.apk
+          cp app/build/outputs/apk/full/release/*.apk LWP-Widget.apk
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest LWP-Widget.apk --title "LWP Widget (neueste Version)" \
             --notes "Automatisch gebaut aus ${GITHUB_SHA::7}. Auf dem Handy herunterladen und installieren."

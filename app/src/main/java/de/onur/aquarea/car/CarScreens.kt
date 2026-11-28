@@ -16,6 +16,7 @@ import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.model.Toggle
 import androidx.lifecycle.Lifecycle
+import de.onur.aquarea.BuildConfig
 import de.onur.aquarea.LwpWidgetProvider
 import de.onur.aquarea.Repository
 import de.onur.aquarea.api.ComfortCloudClient
@@ -66,6 +67,14 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
 
     protected fun browse(title: String, text: String, open: () -> Screen) =
         row(title, text).setBrowsable(true).setOnClickListener { screenManager.push(open()) }.build()
+
+    /**
+     * Feineinstellung (Sollwert, Betriebsart, Stufen). Die Play-Variante zeigt im Auto nur den Wert,
+     * weil Googles IoT-Regeln (IT-1) solche Einstellungen während der Fahrt nicht erlauben.
+     */
+    protected fun setting(title: String, text: String, open: () -> Screen) =
+        if (BuildConfig.CAR_FULL_CONTROL) browse(title, text, open)
+        else row(title, text).build()
 
     protected fun toggle(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) =
         row(title, text).setToggle(Toggle.Builder { onChange(it) }.setChecked(checked).build()).build()
@@ -127,14 +136,14 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
                 "Vorlauf ${t(s.flowTemperature)} · WW ${t(s.tank?.temperatureNow)}" +
                     (repo.storage.lastError?.let { " · ⚠ $it" } ?: ""),
             ) { StatusScreen(carContext) })
-            .addItem(browse("Betriebsart", s.operation.label) { ModeScreen(carContext) })
+            .addItem(setting("Betriebsart", s.operation.label) { ModeScreen(carContext) })
         if (zone != null) {
             val set = if (s.mode.isCooling) zone.coolSet else zone.heatSet
             val unit = if (zone.isOffset) "Verschiebung ${set ?: "–"}" else "Soll ${t(set)}"
-            list.addItem(browse(zone.name, "$unit · Ist ${t(zone.temperatureNow)}") { TemperatureScreen(carContext, Target.ZONE) })
+            list.addItem(setting(zone.name, "$unit · Ist ${t(zone.temperatureNow)}") { TemperatureScreen(carContext, Target.ZONE) })
         }
         s.tank?.let { tank ->
-            list.addItem(browse(
+            list.addItem(setting(
                 "Warmwasser" + if (tank.on) "" else " (aus)",
                 "Soll ${t(tank.heatSet)} · Ist ${t(tank.temperatureNow)}",
             ) { TemperatureScreen(carContext, Target.TANK) })
@@ -303,8 +312,8 @@ class ExtrasScreen(carContext: CarContext) : LwpScreen(carContext) {
             .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", s.forceHotWater) { on ->
                 send("Notbetrieb WW ${if (on) "ein" else "aus"}", { c, p, _ -> c.setForceHotWater(p, on) })
             })
-            .addItem(browse("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}") { QuietScreen(carContext) })
-            .addItem(browse("Powerful", PowerfulTime.fromApi(s.powerful).label) { PowerfulScreen(carContext) })
+            .addItem(setting("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}") { QuietScreen(carContext) })
+            .addItem(setting("Powerful", PowerfulTime.fromApi(s.powerful).label) { PowerfulScreen(carContext) })
             .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", s.forceHeater) { on ->
                 send("Zusatzheizung ${if (on) "ein" else "aus"}", { c, p, _ -> c.setForceHeater(p, on) })
             })
