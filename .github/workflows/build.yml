@@ -49,3 +49,14 @@ jobs:
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest LWP-Widget.apk --title "LWP Widget (neueste Version)" \
             --notes "Automatisch gebaut aus ${GITHUB_SHA::7}. Auf dem Handy herunterladen und installieren."
+      - name: Testversion veröffentlichen (Release „vorschau“, für Branches außer main)
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/full/release/*.apk LWP-Widget-Vorschau.apk
+          cp app/build/outputs/bundle/playRelease/*.aab LWP-Play.aab
+          gh release delete vorschau --yes --cleanup-tag || true
+          gh release create vorschau LWP-Widget-Vorschau.apk LWP-Play.aab --prerelease \
+            --target "$GITHUB_SHA" --title "LWP Testversion (${GITHUB_REF_NAME})" \
+            --notes "Testversion aus ${GITHUB_SHA::7}, noch nicht in main."
