@@ -1,6 +1,6 @@
 # Play-Store-Eintrag (Vorschlag)
 
-**App-Name:** LWP – Wärmepumpe im Auto
+**App-Name:** WP Control
 **Paket-ID:** com.lwp.meineapp (Variante `play`, nie mehr ändern)
 **Kategorie:** Haus & Wohnen (Tools geht auch)
 **Android Auto:** Formfaktor „Android Auto“, App-Kategorie IoT
@@ -9,7 +9,7 @@
 Status, Verbrauch und Schnellschalter deiner Aquarea-Wärmepumpe, auch im Auto.
 
 **Beschreibung:**
-LWP zeigt deine Luft-Wasser-Wärmepumpe auf einen Blick: was sie gerade macht, Außen-, Vorlauf- und Warmwassertemperatur und den Stromverbrauch pro Stunde. Als Widget auf dem Startbildschirm und in Android Auto.
+WP Control zeigt deine Luft-Wasser-Wärmepumpe auf einen Blick: was sie gerade macht, Außen-, Vorlauf- und Warmwassertemperatur und den Stromverbrauch pro Stunde. Als Widget auf dem Startbildschirm und in Android Auto.
 
 - Widget mit Stundenverbrauch nach Heizen, Warmwasser und Kühlen
 - Betriebsart, Soll-Temperaturen, Warmwasser erzwingen direkt aus dem Widget
@@ -26,4 +26,4 @@ Hinweis: Inoffizielle App, nicht von Panasonic. Panasonic, Aquarea und Comfort C
 - Daten werden nicht an Dritte weitergegeben (Panasonic ist der Dienst, den die App bedient)
 - Nutzer kann Löschung durch Abmelden/Deinstallieren auslösen
 
-**Grafiken:** icon-512.png, feature-1024x500.png in diesem Ordner. Handy-Screenshots: mind. 2 echte Screenshots vom Handy. Android-Auto-Screenshots: echte Aufnahmen aus dem Auto oder der Desktop Head Unit.
+**Grafiken:** icon-512.png (Logo B, Luftwirbel), feature-1024x500.png in diesem Ordner. Handy-Screenshots: mind. 2 echte Screenshots vom Handy. Android-Auto-Screenshots: echte Aufnahmen aus dem Auto oder der Desktop Head Unit.

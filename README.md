@@ -1,4 +1,4 @@
-# LWP Widget – Panasonic-Wärmepumpe (Comfort Cloud) als Android-Widget
+# WP Control – Panasonic-Wärmepumpe (Comfort Cloud) als Android-Widget
 
 Ein Startbildschirm-Widget im Look des Comfort-Cloud-Monitors (Ansicht „Tag“) für Panasonic-Aquarea-Luftwärmepumpen:
 
@@ -17,7 +17,7 @@ Dazu gibt es eine kleine App: Anmeldung mit der Panasonic-ID, Auswahl der Wärme
 1. Auf dem Handy https://github.com/Onuaslan/lwp-widget/releases/latest öffnen und `LWP-Widget.apk` laden. Die Datei baut GitHub bei jeder Änderung automatisch neu.
 2. Die APK öffnen (einmalig „Apps aus dieser Quelle zulassen“ erlauben).
 3. App öffnen, mit E-Mail und Passwort der Comfort-Cloud-App anmelden.
-4. Widget hinzufügen: lange auf den Startbildschirm drücken → Widgets → „LWP Widget“.
+4. Widget hinzufügen: lange auf den Startbildschirm drücken → Widgets → „WP Control“.
 
 Hinweis: Die APK ist mit einem Debug-Schlüssel signiert, den GitHub bei jedem Lauf neu erzeugt. Für ein Update die alte App vorher deinstallieren (oder einen eigenen Schlüssel als Secret hinterlegen).
 
@@ -44,7 +44,7 @@ Weil die App nicht aus dem Play Store kommt, muss Android Auto einmalig Apps aus
 1. Android-Auto-Einstellungen auf dem Handy öffnen (Einstellungen → Verbundene Geräte → Android Auto).
 2. Ganz unten zehnmal auf „Version“ tippen, bis der Entwicklermodus aktiv ist.
 3. Oben rechts ⋮ → Entwicklereinstellungen → „Unbekannte Quellen“ einschalten.
-4. Handy neu mit dem Auto verbinden. „LWP Widget“ erscheint im App-Starter.
+4. Handy neu mit dem Auto verbinden. „WP Control“ erscheint im App-Starter.
 
 Die Oberfläche zeichnet das Auto selbst aus festen Vorlagen (Liste, Detailseite, Auswahl). Ein eigenes Layout wie in der Comfort-Cloud-App oder ein Diagramm ist dort nicht möglich.
 

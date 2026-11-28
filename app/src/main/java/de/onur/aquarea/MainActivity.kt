@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderLogin() {
-        content.addView(title("LWP Widget"))
+        content.addView(title("WP Control"))
         content.addView(text("Melde dich mit deiner Panasonic-ID an – also denselben Zugangsdaten wie in der Comfort-Cloud-App.", secondary = true))
         val card = card()
         val email = EditText(this).apply {
@@ -199,7 +199,7 @@ class MainActivity : Activity() {
         content.addView(button("Aktualisieren") { reload() })
         if (!hasWidget()) {
             content.addView(text(
-                "Widget hinzufügen: lange auf den Startbildschirm drücken → Widgets → „LWP Widget“.",
+                "Widget hinzufügen: lange auf den Startbildschirm drücken → Widgets → „WP Control“.",
                 secondary = true,
             ))
             if (Build.VERSION.SDK_INT >= 26) {

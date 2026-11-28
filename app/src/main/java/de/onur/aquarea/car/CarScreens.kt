@@ -124,7 +124,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
     override fun onGetTemplate(): Template {
         if (!repo.storage.isLoggedIn) {
             return MessageTemplate.Builder("Bitte zuerst auf dem Handy in der LWP-App mit der Panasonic-ID anmelden.")
-                .setTitle("LWP")
+                .setTitle("WP Control")
                 .setHeaderAction(Action.APP_ICON)
                 .addAction(Action.Builder().setTitle("Erneut prüfen").setOnClickListener { invalidate() }.build())
                 .build()
@@ -143,7 +143,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
         if (s == null) {
             val err = repo.storage.lastError
             return if (loading || err == null) builder.setLoading(true).build()
-            else MessageTemplate.Builder("Keine Daten: $err").setTitle("LWP").setHeaderAction(Action.APP_ICON)
+            else MessageTemplate.Builder("Keine Daten: $err").setTitle("WP Control").setHeaderAction(Action.APP_ICON)
                 .addAction(Action.Builder().setTitle("Nochmal").setOnClickListener { reload() }.build()).build()
         }
 
