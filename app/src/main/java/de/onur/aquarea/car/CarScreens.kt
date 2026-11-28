@@ -6,6 +6,7 @@ import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
+import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
@@ -15,10 +16,12 @@ import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.model.Toggle
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.Lifecycle
 import de.onur.aquarea.BuildConfig
 import de.onur.aquarea.ChangeLog
 import de.onur.aquarea.LwpWidgetProvider
+import de.onur.aquarea.R
 import de.onur.aquarea.Repository
 import de.onur.aquarea.api.ComfortCloudClient
 import de.onur.aquarea.api.DayConsumption
@@ -142,7 +145,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
 
         if (s == null) {
             val err = repo.storage.lastError
-            return if (loading || err == null) builder.setLoading(true).build()
+            return if (loading || err == null) startScreen()
             else MessageTemplate.Builder("Keine Daten: $err").setTitle("WP Control").setHeaderAction(Action.APP_ICON)
                 .addAction(Action.Builder().setTitle("Nochmal").setOnClickListener { reload() }.build()).build()
         }
@@ -178,6 +181,16 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
 
     /** Letzte Änderung der letzten 15 Minuten, damit man auf der Startseite sieht, ob sie angekommen ist. */
     private fun recentChange() = repo.changeLog.latest()?.takeIf { System.currentTimeMillis() - it.time < 15 * 60_000 }
+
+    /**
+     * Startbild beim ersten Laden: Logo, Name und Hinweis. Im Auto sind keine eigenen Animationen
+     * erlaubt, daher bleibt das Bild statisch und verschwindet, sobald die Daten da sind.
+     */
+    private fun startScreen(): Template = MessageTemplate.Builder("Lade Daten von der Wärmepumpe …")
+        .setTitle("WP Control")
+        .setHeaderAction(Action.APP_ICON)
+        .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_launcher_foreground)).build())
+        .build()
 
     private fun extrasSummary(s: HeatPumpStatus) = listOfNotNull(
         "Notbetrieb WW".takeIf { s.forceHotWater },

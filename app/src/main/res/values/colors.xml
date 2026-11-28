@@ -12,4 +12,5 @@
     <color name="cool">#FF8EA8EA</color>
     <color name="defrost">#FF5DA9D6</color>
     <color name="idle">#FFB5B5BA</color>
+    <color name="splash_bg">#FF163239</color>
 </resources>

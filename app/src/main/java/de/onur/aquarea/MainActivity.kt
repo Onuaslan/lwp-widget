@@ -4,6 +4,7 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.graphics.Typeface
+import android.graphics.drawable.AnimatedVectorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -51,7 +54,10 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(24), dp(16), dp(32))
         }
         root.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        setContentView(root)
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setContentView(frame)
+        if (savedInstanceState == null) playIntro(frame)
         root.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
             v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
@@ -59,6 +65,25 @@ class MainActivity : Activity() {
         }
         render()
         if (repo.storage.isLoggedIn) reload()
+    }
+
+    /** Kurze Start-Animation: das Logo zeichnet sich (kalt → warm) und blendet dann aus. Auf Android 12+ folgt sie dem System-Startbild. */
+    private fun playIntro(frame: FrameLayout) {
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo_air_animated)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(64), dp(64), dp(64), dp(64))
+        }
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(getColor(R.color.splash_bg))
+            isClickable = true
+            addView(logo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        frame.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        (logo.drawable as? AnimatedVectorDrawable)?.start()
+        overlay.postDelayed({
+            overlay.animate().alpha(0f).setDuration(260).withEndAction { frame.removeView(overlay) }.start()
+        }, 950)
     }
 
     override fun onDestroy() {
