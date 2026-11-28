@@ -103,8 +103,9 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
         if (BuildConfig.CAR_FULL_CONTROL) browse(title, text, icon, open)
         else row(title, text).apply { icon?.let { setImage(it) } }.build()
 
-    protected fun toggle(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) =
-        row(title, text).setToggle(Toggle.Builder { onChange(it) }.setChecked(checked).build()).build()
+    protected fun toggle(title: String, text: String, checked: Boolean, icon: CarIcon? = null, onChange: (Boolean) -> Unit) =
+        row(title, text).apply { icon?.let { setImage(it) } }
+            .setToggle(Toggle.Builder { onChange(it) }.setChecked(checked).build()).build()
 
     companion object {
         private val io = Executors.newSingleThreadExecutor()
@@ -360,18 +361,18 @@ class ExtrasScreen(carContext: CarContext) : LwpScreen(carContext) {
     override fun onGetTemplate(): Template {
         val s = status ?: return ListTemplate.Builder().setTitle("Weitere Funktionen").setLoading(true).build()
         val list = ItemList.Builder()
-            .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", s.forceHotWater) { on ->
+            .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", s.forceHotWater, tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt())) { on ->
                 send("Warmwasser erzwingen", onOff(on), { onOff(it.forceHotWater) }, { c, p, _ -> c.setForceHotWater(p, on) })
             })
-            .addItem(setting("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}") { QuietScreen(carContext) })
-            .addItem(setting("Powerful", PowerfulTime.fromApi(s.powerful).label) { PowerfulScreen(carContext) })
-            .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", s.forceHeater) { on ->
+            .addItem(setting("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}", tinted(R.drawable.ic_ui_quiet, 0xFFB69CFF.toInt())) { QuietScreen(carContext) })
+            .addItem(setting("Powerful", PowerfulTime.fromApi(s.powerful).label, tinted(R.drawable.ic_ui_bolt, 0xFFFFC14D.toInt())) { PowerfulScreen(carContext) })
+            .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", s.forceHeater, tinted(R.drawable.ic_ui_heater, 0xFFFF7A6B.toInt())) { on ->
                 send("Zusatzheizung", onOff(on), { onOff(it.forceHeater) }, { c, p, _ -> c.setForceHeater(p, on) })
             })
-            .addItem(toggle("Urlaubsmodus", "", s.holidayTimer) { on ->
+            .addItem(toggle("Urlaubsmodus", "", s.holidayTimer, tinted(R.drawable.ic_ui_holiday, 0xFF5AB8FF.toInt())) { on ->
                 send("Urlaubsmodus", onOff(on), { onOff(it.holidayTimer) }, { c, p, _ -> c.setHolidayTimer(p, on) })
             })
-            .addItem(toggle("Wärmepumpe", if (s.on) "Ein" else "Aus", s.on) { on ->
+            .addItem(toggle("Wärmepumpe", if (s.on) "Ein" else "Aus", s.on, tinted(R.drawable.ic_ui_power, 0xFF3FD6C6.toInt())) { on ->
                 send("Wärmepumpe", onOff(on), { onOff(it.on) }, { c, p, _ -> c.setPower(p, on) })
             })
             .build()
