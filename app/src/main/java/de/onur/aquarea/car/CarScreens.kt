@@ -17,6 +17,7 @@ import androidx.car.app.model.Template
 import androidx.car.app.model.Toggle
 import androidx.lifecycle.Lifecycle
 import de.onur.aquarea.BuildConfig
+import de.onur.aquarea.ChangeLog
 import de.onur.aquarea.LwpWidgetProvider
 import de.onur.aquarea.Repository
 import de.onur.aquarea.api.ComfortCloudClient
@@ -47,16 +48,33 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
         }
     }
 
-    /** Befehl senden, danach Status neu laden, Widget aktualisieren und neu zeichnen. */
-    protected fun send(label: String, action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit, after: () -> Unit = {}) {
-        toast("$label wird gesendet …")
-        background({ repo.control(action) }) { r ->
-            val err = r.exceptionOrNull()?.message ?: if (r.getOrNull() == null) repo.storage.lastError else null
-            toast(if (err == null) "$label übernommen" else "Fehler: $err")
-            LwpWidgetProvider.renderAll(carContext)
-            invalidate()
-            after()
-        }
+    /**
+     * Änderung nachvollziehbar senden: Rückmeldung bei jedem Schritt (wird gesendet, gesendet,
+     * bestätigt / nicht bestätigt / Fehler) und Eintrag im Änderungsprotokoll.
+     */
+    protected fun send(
+        what: String,
+        target: String,
+        read: (HeatPumpStatus) -> String?,
+        action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
+        after: () -> Unit = {},
+    ) {
+        val app = carContext.applicationContext
+        background({
+            repo.tracked("Auto", what, target, read, action) { e ->
+                main.post {
+                    toast(when (e.result) {
+                        ChangeLog.Result.SENDING -> "$what → $target: wird gesendet …"
+                        ChangeLog.Result.SENT -> "$what → $target: gesendet, prüfe …"
+                        else -> "$what → $target: ${e.summary}"
+                    })
+                    if (e.result != ChangeLog.Result.SENDING && e.result != ChangeLog.Result.SENT) {
+                        LwpWidgetProvider.renderAll(app)
+                    }
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) invalidate()
+                }
+            }
+        }) { after() }
     }
 
     protected fun toast(text: String) = CarToast.makeText(carContext, text, CarToast.LENGTH_SHORT).show()
@@ -82,6 +100,7 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
     companion object {
         private val io = Executors.newSingleThreadExecutor()
         fun t(v: Int?) = v?.let { "$it °C" } ?: "–"
+        fun onOff(v: Boolean) = if (v) "ein" else "aus"
         fun kwh(v: Double) = "%.1f kWh".format(v).replace('.', ',')
     }
 }
@@ -133,8 +152,9 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
         val list = ItemList.Builder()
             .addItem(browse(
                 "${s.activity.label} · Außen ${t(s.outdoorTemperature)}",
-                "Vorlauf ${t(s.flowTemperature)} · WW ${t(s.tank?.temperatureNow)}" +
-                    (repo.storage.lastError?.let { " · ⚠ $it" } ?: ""),
+                recentChange()?.let { "${it.result.symbol} ${it.title}: ${it.result.label}" }
+                    ?: ("Vorlauf ${t(s.flowTemperature)} · WW ${t(s.tank?.temperatureNow)}" +
+                        (repo.storage.lastError?.let { " · ⚠ $it" } ?: "")),
             ) { StatusScreen(carContext) })
             .addItem(setting("Betriebsart", s.operation.label) { ModeScreen(carContext) })
         if (zone != null) {
@@ -156,6 +176,9 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
         return builder.setSingleList(list.build()).build()
     }
 
+    /** Letzte Änderung der letzten 15 Minuten, damit man auf der Startseite sieht, ob sie angekommen ist. */
+    private fun recentChange() = repo.changeLog.latest()?.takeIf { System.currentTimeMillis() - it.time < 15 * 60_000 }
+
     private fun extrasSummary(s: HeatPumpStatus) = listOfNotNull(
         "Notbetrieb WW".takeIf { s.forceHotWater },
         "Leise ${s.quietMode}".takeIf { s.quietMode > 0 },
@@ -175,6 +198,7 @@ class StatusScreen(carContext: CarContext) : LwpScreen(carContext) {
                 "Warmwasser ${t(s.tank?.temperatureNow)}").build())
             .addRow(row("Betriebsart", s.operation.label, "Modus ${s.mode.label}").build())
             .addRow(row(if (s.faults.isEmpty()) "Keine Störung" else "Störung", s.faults.joinToString(", "), "Stand $stand").build())
+            .addAction(Action.Builder().setTitle("Änderungsprotokoll").setOnClickListener { screenManager.push(ChangeLogScreen(carContext)) }.build())
             .build()
         return PaneTemplate.Builder(pane).setTitle("Status").setHeaderAction(Action.BACK).build()
     }
@@ -194,7 +218,7 @@ abstract class ChoiceScreen<T>(carContext: CarContext, private val title: String
         opts.forEach { list.addItem(Row.Builder().setTitle(label(it)).build()) }
         list.setOnSelectedListener { i ->
             val o = opts[i]
-            if (o != selected(s)) send(label(o), apply(o)) { screenManager.pop() }
+            if (o != selected(s)) send(title, label(o), { label(selected(it)) }, apply(o)) { screenManager.pop() }
         }
         list.setSelectedIndex(opts.indexOf(selected(s)).coerceAtLeast(0))
         return ListTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK).setSingleList(list.build()).build()
@@ -256,7 +280,8 @@ class TemperatureScreen(carContext: CarContext, private val target: Target) : Lw
         val s = status ?: return
         val cooling = s.mode.isCooling
         val zoneId = s.zones.firstOrNull()?.id
-        send("Soll $value", action = { c, p, _ ->
+        val what = if (target == Target.TANK) "Warmwasser-Soll" else "${s.zones.firstOrNull()?.name ?: "Zone"}-Soll"
+        send(what, value.toString(), { st -> range(st)?.set?.toString() }, action = { c, p, _ ->
             when (target) {
                 Target.ZONE -> c.setZoneTemperature(p, zoneId ?: 1, value, cooling)
                 Target.TANK -> c.setTankTemperature(p, value)
@@ -310,20 +335,37 @@ class ExtrasScreen(carContext: CarContext) : LwpScreen(carContext) {
         val s = status ?: return ListTemplate.Builder().setTitle("Weitere Funktionen").setLoading(true).build()
         val list = ItemList.Builder()
             .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", s.forceHotWater) { on ->
-                send("Notbetrieb WW ${if (on) "ein" else "aus"}", { c, p, _ -> c.setForceHotWater(p, on) })
+                send("Warmwasser erzwingen", onOff(on), { onOff(it.forceHotWater) }, { c, p, _ -> c.setForceHotWater(p, on) })
             })
             .addItem(setting("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}") { QuietScreen(carContext) })
             .addItem(setting("Powerful", PowerfulTime.fromApi(s.powerful).label) { PowerfulScreen(carContext) })
             .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", s.forceHeater) { on ->
-                send("Zusatzheizung ${if (on) "ein" else "aus"}", { c, p, _ -> c.setForceHeater(p, on) })
+                send("Zusatzheizung", onOff(on), { onOff(it.forceHeater) }, { c, p, _ -> c.setForceHeater(p, on) })
             })
             .addItem(toggle("Urlaubsmodus", "", s.holidayTimer) { on ->
-                send("Urlaubsmodus ${if (on) "ein" else "aus"}", { c, p, _ -> c.setHolidayTimer(p, on) })
+                send("Urlaubsmodus", onOff(on), { onOff(it.holidayTimer) }, { c, p, _ -> c.setHolidayTimer(p, on) })
             })
             .addItem(toggle("Wärmepumpe", if (s.on) "Ein" else "Aus", s.on) { on ->
-                send("Wärmepumpe ${if (on) "ein" else "aus"}", { c, p, _ -> c.setPower(p, on) })
+                send("Wärmepumpe", onOff(on), { onOff(it.on) }, { c, p, _ -> c.setPower(p, on) })
             })
             .build()
         return ListTemplate.Builder().setTitle("Weitere Funktionen").setHeaderAction(Action.BACK).setSingleList(list).build()
+    }
+}
+
+/** Die letzten Änderungen: was, wann, von wo, und ob die Pumpe sie bestätigt hat. */
+class ChangeLogScreen(carContext: CarContext) : LwpScreen(carContext) {
+    override fun onGetTemplate(): Template {
+        val entries = repo.changeLog.all()
+        if (entries.isEmpty()) {
+            return MessageTemplate.Builder("Noch keine Änderungen gesendet.")
+                .setTitle("Änderungsprotokoll").setHeaderAction(Action.BACK).build()
+        }
+        val list = ItemList.Builder()
+        entries.take(20).forEach { e ->
+            list.addItem(row("${e.clock.substringAfter(' ').take(5)} ${e.title}", e.summary, e.origin).build())
+        }
+        return ListTemplate.Builder().setTitle("Änderungsprotokoll").setHeaderAction(Action.BACK)
+            .setSingleList(list.build()).build()
     }
 }
