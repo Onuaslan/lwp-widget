@@ -268,7 +268,7 @@ class MainActivity : Activity() {
                 isClickable = true
                 setOnClickListener { control("Modus", m.label, ::modeLabel) { c, p, s -> c.setMode(p, s, m) } }
                 addView(icon(ic, fg, 22))
-                addView(TextView(context).apply { text = m.label; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, dp(4), 0, 0) })
+                addView(TextView(context).apply { text = m.label; gravity = Gravity.CENTER_HORIZONTAL; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, dp(4), 0, 0) })
             }
             modes.addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i < ModeCommand.entries.size - 1) marginEnd = dp(8) })
         }
@@ -298,7 +298,7 @@ class MainActivity : Activity() {
         status.tank?.let { tank ->
             val set = tank.heatSet
             val card = settingCard(
-                R.drawable.ic_ui_drop, 0xFFFF8F7A.toInt(), "Warmwasser · Soll",
+                R.drawable.ic_ui_drop, 0xFFFF8F7A.toInt(), "WW · Soll",
                 "Ist ${deg(tank.temperatureNow)}" + if (tank.on) "" else " · aus",
                 set?.let { "$it °" } ?: "–", set != null, intArrayOf(0xFFFFC14D.toInt(), 0xFFFF6B3D.toInt()),
                 onMinus = { if (set != null && set > (tank.heatMin ?: 40)) control("Warmwasser-Soll", "${set - 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set - 1) } },
