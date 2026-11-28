@@ -435,6 +435,47 @@ class ComfortCloudClient(
         })
     }
 
+    /** Leise-Modus: 0 = aus, 1–3 = Stufe (aioaquarea `set_quiet_mode`). */
+    fun setQuietMode(pump: HeatPump, level: Int) {
+        require(level in 0..3) { "Leise-Stufe 0–3" }
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("quietMode", level)
+        })
+    }
+
+    /** Powerful für 30/60/90 Minuten oder aus (aioaquarea `set_powerful_time`). */
+    fun setPowerful(pump: HeatPump, time: PowerfulTime) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("powerfulRequest", time.apiValue)
+        })
+    }
+
+    /** Zusatzheizstab erzwingen ein/aus (aioaquarea `set_force_heater`). */
+    fun setForceHeater(pump: HeatPump, on: Boolean) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("forceHeater", if (on) 1 else 0)
+        })
+    }
+
+    /** Urlaubsmodus ein/aus (aioaquarea `set_holiday_timer`). */
+    fun setHolidayTimer(pump: HeatPump, on: Boolean) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("holidayTimer", if (on) 1 else 0)
+        })
+    }
+
+    /** Abtauen sofort anfordern (aioaquarea `request_defrost`). */
+    fun requestDefrost(pump: HeatPump) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("forcedefrost", 1)
+        })
+    }
+
     /** Modus (Heizen/Kühlen/Auto) setzen und dabei alle Zonen einschalten. */
     fun setMode(pump: HeatPump, current: HeatPumpStatus, mode: ModeCommand) {
         transfer("/remote/v1/api/devices", "POST", buildJsonObject {
@@ -623,6 +664,10 @@ class ComfortCloudClient(
             zones = zones,
             tank = tank,
             forceHotWater = s.int("forceDHW") == 1,
+            quietMode = s.int("quietMode")?.coerceIn(0, 3) ?: 0,
+            powerful = s.int("powerful")?.coerceIn(0, 3) ?: 0,
+            forceHeater = s.int("forceHeater") == 1,
+            holidayTimer = s.int("holidayTimer") == 1,
             faults = (s["faultStatus"] as? JsonArray).orEmpty().mapNotNull { f ->
                 (f as? JsonObject)?.let { listOfNotNull(it.str("errorCode"), it.str("errorMessage")).joinToString(" ") }
             }.filter { it.isNotBlank() },

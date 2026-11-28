@@ -47,4 +47,6 @@ android {
 
 dependencies {
     implementation(project(":api"))
+    // Android Auto (Car App Library)
+    implementation("androidx.car.app:app:1.4.0")
 }

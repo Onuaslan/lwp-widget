@@ -23,6 +23,25 @@ Hinweis: Die APK ist mit einem Debug-Schlüssel signiert, den GitHub bei jedem L
 
 Lokal bauen geht mit Android Studio oder `./gradlew :app:assembleRelease` (Android SDK nötig).
 
+## Android Auto
+
+Die App bringt eigene Bildschirme für Android Auto mit (Car App Library, Kategorie „Internet der Dinge“). Gleiche Anmeldung wie die Handy-App, kein zweiter Login.
+
+- **Start:** Status (was die Pumpe gerade macht, Außen-, Vorlauf- und WW-Temperatur), Betriebsart, Zonen- und Warmwasser-Sollwert, Verbrauch heute, Weitere Funktionen
+- **Betriebsart:** Heizen + WW, Heizen, WW, Kühlen + WW, Kühlen (Kühlen nur, wenn die Anlage es kann)
+- **Sollwerte:** − / +, gesendet wird 1,5 s nach dem letzten Tippen
+- **Weitere Funktionen:** Warmwasser erzwingen, Leise-Modus (Stufe 1–3), Powerful (30/60/90 min), Zusatzheizung erzwingen, Urlaubsmodus, Ein/Aus
+- **Verbrauch:** heute und gestern, aufgeteilt nach Heizen, WW, Kühlen
+
+Weil die App nicht aus dem Play Store kommt, muss Android Auto einmalig Apps aus unbekannten Quellen zulassen:
+
+1. Android-Auto-Einstellungen auf dem Handy öffnen (Einstellungen → Verbundene Geräte → Android Auto).
+2. Ganz unten zehnmal auf „Version“ tippen, bis der Entwicklermodus aktiv ist.
+3. Oben rechts ⋮ → Entwicklereinstellungen → „Unbekannte Quellen“ einschalten.
+4. Handy neu mit dem Auto verbinden. „LWP Widget“ erscheint im App-Starter.
+
+Die Oberfläche zeichnet das Auto selbst aus festen Vorlagen (Liste, Detailseite, Auswahl). Ein eigenes Layout wie in der Comfort-Cloud-App oder ein Diagramm ist dort nicht möglich.
+
 ## Wie es funktioniert
 
 Panasonic bietet keine offizielle Schnittstelle. Die App nutzt dieselbe Cloud-Schnittstelle wie die Comfort-Cloud-App (Anmeldung über die Panasonic-ID, Daten von `accsmart.panasonic.com`), so wie das Open-Source-Projekt [aioaquarea](https://pypi.org/project/aioaquarea/) für Home Assistant.

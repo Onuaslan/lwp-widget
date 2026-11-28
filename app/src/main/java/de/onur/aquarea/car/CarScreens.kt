@@ -1,0 +1,320 @@
+package de.onur.aquarea.car
+
+import android.os.Handler
+import android.os.Looper
+import androidx.car.app.CarContext
+import androidx.car.app.CarToast
+import androidx.car.app.Screen
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.ItemList
+import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.MessageTemplate
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
+import androidx.car.app.model.Template
+import androidx.car.app.model.Toggle
+import androidx.lifecycle.Lifecycle
+import de.onur.aquarea.LwpWidgetProvider
+import de.onur.aquarea.Repository
+import de.onur.aquarea.api.ComfortCloudClient
+import de.onur.aquarea.api.DayConsumption
+import de.onur.aquarea.api.HeatPump
+import de.onur.aquarea.api.HeatPumpStatus
+import de.onur.aquarea.api.Operation
+import de.onur.aquarea.api.PowerfulTime
+import de.onur.aquarea.api.activity
+import de.onur.aquarea.api.coolingSupported
+import de.onur.aquarea.api.operation
+import java.time.LocalDate
+import java.util.concurrent.Executors
+
+/** Gemeinsame Hilfen: Netzwerk im Hintergrund, Ergebnis im Main-Thread, danach neu zeichnen. */
+abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
+    protected val repo: Repository get() = Repository.get(carContext)
+    protected val main = Handler(Looper.getMainLooper())
+
+    protected val status: HeatPumpStatus? get() = repo.storage.status
+
+    protected fun today(): DayConsumption? = repo.storage.consumption(LocalDate.now().toString())
+
+    protected fun <T> background(work: () -> T, done: (Result<T>) -> Unit) {
+        io.execute {
+            val r = runCatching(work)
+            main.post { if (lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) done(r) }
+        }
+    }
+
+    /** Befehl senden, danach Status neu laden, Widget aktualisieren und neu zeichnen. */
+    protected fun send(label: String, action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit, after: () -> Unit = {}) {
+        toast("$label wird gesendet …")
+        background({ repo.control(action) }) { r ->
+            val err = r.exceptionOrNull()?.message ?: if (r.getOrNull() == null) repo.storage.lastError else null
+            toast(if (err == null) "$label übernommen" else "Fehler: $err")
+            LwpWidgetProvider.renderAll(carContext)
+            invalidate()
+            after()
+        }
+    }
+
+    protected fun toast(text: String) = CarToast.makeText(carContext, text, CarToast.LENGTH_SHORT).show()
+
+    protected fun row(title: String, vararg text: String) = Row.Builder().setTitle(title).apply {
+        text.filter { it.isNotBlank() }.take(2).forEach { addText(it) }
+    }
+
+    protected fun browse(title: String, text: String, open: () -> Screen) =
+        row(title, text).setBrowsable(true).setOnClickListener { screenManager.push(open()) }.build()
+
+    protected fun toggle(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) =
+        row(title, text).setToggle(Toggle.Builder { onChange(it) }.setChecked(checked).build()).build()
+
+    companion object {
+        private val io = Executors.newSingleThreadExecutor()
+        fun t(v: Int?) = v?.let { "$it °C" } ?: "–"
+        fun kwh(v: Double) = "%.1f kWh".format(v).replace('.', ',')
+    }
+}
+
+/** Startseite: das Wichtigste aus der Comfort-Cloud-Übersicht auf einen Blick. */
+class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
+    private var loading = false
+    private var loadedOnce = false
+
+    private fun reload(fromTemplate: Boolean = false) {
+        if (loading) return
+        loading = true
+        if (!fromTemplate) invalidate()
+        background({ repo.refresh() }) {
+            loading = false
+            loadedOnce = true
+            invalidate()
+        }
+    }
+
+    override fun onGetTemplate(): Template {
+        if (!repo.storage.isLoggedIn) {
+            return MessageTemplate.Builder("Bitte zuerst auf dem Handy in der LWP-App mit der Panasonic-ID anmelden.")
+                .setTitle("LWP")
+                .setHeaderAction(Action.APP_ICON)
+                .addAction(Action.Builder().setTitle("Erneut prüfen").setOnClickListener { invalidate() }.build())
+                .build()
+        }
+        if (!loadedOnce && !loading) reload(fromTemplate = true)
+
+        val s = status
+        val refresh = ActionStrip.Builder()
+            .addAction(Action.Builder().setTitle(if (loading) "Lädt …" else "Aktualisieren").setOnClickListener { reload() }.build())
+            .build()
+        val builder = ListTemplate.Builder()
+            .setTitle(s?.name ?: "Wärmepumpe")
+            .setHeaderAction(Action.APP_ICON)
+            .setActionStrip(refresh)
+
+        if (s == null) {
+            val err = repo.storage.lastError
+            return if (loading || err == null) builder.setLoading(true).build()
+            else MessageTemplate.Builder("Keine Daten: $err").setTitle("LWP").setHeaderAction(Action.APP_ICON)
+                .addAction(Action.Builder().setTitle("Nochmal").setOnClickListener { reload() }.build()).build()
+        }
+
+        val zone = s.zones.firstOrNull()
+        val day = today()
+        val list = ItemList.Builder()
+            .addItem(browse(
+                "${s.activity.label} · Außen ${t(s.outdoorTemperature)}",
+                "Vorlauf ${t(s.flowTemperature)} · WW ${t(s.tank?.temperatureNow)}" +
+                    (repo.storage.lastError?.let { " · ⚠ $it" } ?: ""),
+            ) { StatusScreen(carContext) })
+            .addItem(browse("Betriebsart", s.operation.label) { ModeScreen(carContext) })
+        if (zone != null) {
+            val set = if (s.mode.isCooling) zone.coolSet else zone.heatSet
+            val unit = if (zone.isOffset) "Verschiebung ${set ?: "–"}" else "Soll ${t(set)}"
+            list.addItem(browse(zone.name, "$unit · Ist ${t(zone.temperatureNow)}") { TemperatureScreen(carContext, Target.ZONE) })
+        }
+        s.tank?.let { tank ->
+            list.addItem(browse(
+                "Warmwasser" + if (tank.on) "" else " (aus)",
+                "Soll ${t(tank.heatSet)} · Ist ${t(tank.temperatureNow)}",
+            ) { TemperatureScreen(carContext, Target.TANK) })
+        }
+        list.addItem(browse(
+            "Verbrauch heute",
+            day?.let { kwh(it.total) } ?: "noch keine Daten",
+        ) { ConsumptionScreen(carContext) })
+        list.addItem(browse("Weitere Funktionen", extrasSummary(s)) { ExtrasScreen(carContext) })
+        return builder.setSingleList(list.build()).build()
+    }
+
+    private fun extrasSummary(s: HeatPumpStatus) = listOfNotNull(
+        "Notbetrieb WW".takeIf { s.forceHotWater },
+        "Leise ${s.quietMode}".takeIf { s.quietMode > 0 },
+        "Powerful".takeIf { s.powerful > 0 },
+        "Urlaub".takeIf { s.holidayTimer },
+    ).joinToString(" · ").ifEmpty { "Leise, Powerful, Notbetrieb, Urlaub …" }
+}
+
+/** Ausführlicher Status wie in der App-Übersicht. */
+class StatusScreen(carContext: CarContext) : LwpScreen(carContext) {
+    override fun onGetTemplate(): Template {
+        val s = status ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Status").build()
+        val stand = java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(s.fetchedAt))
+        val pane = Pane.Builder()
+            .addRow(row("Gerade", s.activity.label, if (s.on) "Anlage ein" else "Anlage aus").build())
+            .addRow(row("Temperaturen", "Außen ${t(s.outdoorTemperature)} · Vorlauf ${t(s.flowTemperature)}",
+                "Warmwasser ${t(s.tank?.temperatureNow)}").build())
+            .addRow(row("Betriebsart", s.operation.label, "Modus ${s.mode.label}").build())
+            .addRow(row(if (s.faults.isEmpty()) "Keine Störung" else "Störung", s.faults.joinToString(", "), "Stand $stand").build())
+            .build()
+        return PaneTemplate.Builder(pane).setTitle("Status").setHeaderAction(Action.BACK).build()
+    }
+}
+
+/** Auswahlliste mit einem markierten Eintrag (Betriebsart, Leise, Powerful). */
+abstract class ChoiceScreen<T>(carContext: CarContext, private val title: String) : LwpScreen(carContext) {
+    abstract fun options(s: HeatPumpStatus): List<T>
+    abstract fun label(o: T): String
+    abstract fun selected(s: HeatPumpStatus): T
+    abstract fun apply(o: T): (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit
+
+    override fun onGetTemplate(): Template {
+        val s = status ?: return ListTemplate.Builder().setTitle(title).setLoading(true).build()
+        val opts = options(s)
+        val list = ItemList.Builder()
+        opts.forEach { list.addItem(Row.Builder().setTitle(label(it)).build()) }
+        list.setOnSelectedListener { i ->
+            val o = opts[i]
+            if (o != selected(s)) send(label(o), apply(o)) { screenManager.pop() }
+        }
+        list.setSelectedIndex(opts.indexOf(selected(s)).coerceAtLeast(0))
+        return ListTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK).setSingleList(list.build()).build()
+    }
+}
+
+class ModeScreen(carContext: CarContext) : ChoiceScreen<Operation>(carContext, "Betriebsart") {
+    override fun options(s: HeatPumpStatus) =
+        listOf(Operation.HEAT_AND_WATER, Operation.HEAT, Operation.WATER, Operation.COOL_AND_WATER, Operation.COOL)
+            .filter { s.coolingSupported || !it.cooling }
+    override fun label(o: Operation) = o.label
+    override fun selected(s: HeatPumpStatus) = s.operation
+    override fun apply(o: Operation): (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit =
+        { c, p, cur -> c.setOperation(p, cur, o) }
+}
+
+class QuietScreen(carContext: CarContext) : ChoiceScreen<Int>(carContext, "Leise-Modus") {
+    override fun options(s: HeatPumpStatus) = listOf(0, 1, 2, 3)
+    override fun label(o: Int) = if (o == 0) "Aus" else "Stufe $o"
+    override fun selected(s: HeatPumpStatus) = s.quietMode
+    override fun apply(o: Int): (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit = { c, p, _ -> c.setQuietMode(p, o) }
+}
+
+class PowerfulScreen(carContext: CarContext) : ChoiceScreen<PowerfulTime>(carContext, "Powerful") {
+    override fun options(s: HeatPumpStatus) = PowerfulTime.entries.toList()
+    override fun label(o: PowerfulTime) = o.label
+    override fun selected(s: HeatPumpStatus) = PowerfulTime.fromApi(s.powerful)
+    override fun apply(o: PowerfulTime): (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit = { c, p, _ -> c.setPowerful(p, o) }
+}
+
+enum class Target { ZONE, TANK }
+
+/** Solltemperatur mit − / +; gesendet wird 1,5 s nach dem letzten Tippen. */
+class TemperatureScreen(carContext: CarContext, private val target: Target) : LwpScreen(carContext) {
+    private var pending: Int? = null
+    private val sendLater = Runnable { commit() }
+
+    private data class Range(val name: String, val set: Int?, val min: Int, val max: Int, val now: Int?, val offset: Boolean)
+
+    private fun range(s: HeatPumpStatus): Range? = when (target) {
+        Target.ZONE -> s.zones.firstOrNull()?.let { z ->
+            if (s.mode.isCooling) Range(z.name, z.coolSet, z.coolMin ?: 5, z.coolMax ?: 30, z.temperatureNow, z.isOffset)
+            else Range(z.name, z.heatSet, z.heatMin ?: 5, z.heatMax ?: 60, z.temperatureNow, z.isOffset)
+        }
+        Target.TANK -> s.tank?.let { Range("Warmwasser", it.heatSet, it.heatMin ?: 40, it.heatMax ?: 65, it.temperatureNow, false) }
+    }
+
+    private fun step(delta: Int) {
+        val r = status?.let(::range) ?: return
+        val base = pending ?: r.set ?: return
+        pending = (base + delta).coerceIn(r.min, r.max)
+        main.removeCallbacks(sendLater)
+        main.postDelayed(sendLater, 1500)
+        invalidate()
+    }
+
+    private fun commit() {
+        val value = pending ?: return
+        val s = status ?: return
+        val cooling = s.mode.isCooling
+        val zoneId = s.zones.firstOrNull()?.id
+        send("Soll $value", action = { c, p, _ ->
+            when (target) {
+                Target.ZONE -> c.setZoneTemperature(p, zoneId ?: 1, value, cooling)
+                Target.TANK -> c.setTankTemperature(p, value)
+            }
+        })
+        pending = null
+    }
+
+    override fun onGetTemplate(): Template {
+        val s = status
+        val r = s?.let(::range)
+            ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Solltemperatur").build()
+        val shown = pending ?: r.set
+        val value = if (r.offset) "${if ((shown ?: 0) > 0) "+" else ""}${shown ?: "–"}" else t(shown)
+        val pane = Pane.Builder()
+            .addRow(row("Soll $value", if (pending != null) "wird gleich gesendet …" else "Bereich ${r.min} bis ${r.max}").build())
+            .addRow(row("Ist ${t(r.now)}", if (r.offset) "Heizkurve: Wert ist eine Verschiebung" else "").build())
+            .addAction(Action.Builder().setTitle("−").setOnClickListener { step(-1) }.build())
+            .addAction(Action.Builder().setTitle("+").setOnClickListener { step(+1) }.build())
+            .build()
+        return PaneTemplate.Builder(pane).setTitle(r.name).setHeaderAction(Action.BACK).build()
+    }
+}
+
+/** Verbrauch heute und gestern, aufgeteilt wie im Comfort-Cloud-Monitor. */
+class ConsumptionScreen(carContext: CarContext) : LwpScreen(carContext) {
+    override fun onGetTemplate(): Template {
+        val today = today()
+        val yesterday = repo.storage.consumption(LocalDate.now().minusDays(1).toString())
+        fun parts(d: DayConsumption) = listOfNotNull(
+            "Heizen ${kwh(d.hours.sumOf { it.heat })}",
+            "WW ${kwh(d.hours.sumOf { it.hotWater })}",
+            d.hours.sumOf { it.cool }.takeIf { it > 0 }?.let { "Kühlen ${kwh(it)}" },
+        ).joinToString(" · ")
+        val pane = Pane.Builder()
+        if (today == null && yesterday == null) {
+            pane.addRow(row("Noch keine Verbrauchsdaten", "Auf der Startseite aktualisieren").build())
+        }
+        today?.let { pane.addRow(row("Heute ${kwh(it.total)}", parts(it)).build()) }
+        yesterday?.let { pane.addRow(row("Gestern ${kwh(it.total)}", parts(it)).build()) }
+        today?.hours?.filter { it.total > 0 }?.maxByOrNull { it.total }?.let {
+            pane.addRow(row("Höchste Stunde heute", "${it.hour}–${it.hour + 1} Uhr: ${kwh(it.total)}").build())
+        }
+        return PaneTemplate.Builder(pane.build()).setTitle("Verbrauch").setHeaderAction(Action.BACK).build()
+    }
+}
+
+/** Sonderfunktionen aus der App: Notbetrieb WW, Leise, Powerful, Heizstab, Urlaub, Ein/Aus. */
+class ExtrasScreen(carContext: CarContext) : LwpScreen(carContext) {
+    override fun onGetTemplate(): Template {
+        val s = status ?: return ListTemplate.Builder().setTitle("Weitere Funktionen").setLoading(true).build()
+        val list = ItemList.Builder()
+            .addItem(toggle("Warmwasser erzwingen", "Notbetrieb WW", s.forceHotWater) { on ->
+                send("Notbetrieb WW ${if (on) "ein" else "aus"}", { c, p, _ -> c.setForceHotWater(p, on) })
+            })
+            .addItem(browse("Leise-Modus", if (s.quietMode == 0) "Aus" else "Stufe ${s.quietMode}") { QuietScreen(carContext) })
+            .addItem(browse("Powerful", PowerfulTime.fromApi(s.powerful).label) { PowerfulScreen(carContext) })
+            .addItem(toggle("Zusatzheizung erzwingen", "Heizstab", s.forceHeater) { on ->
+                send("Zusatzheizung ${if (on) "ein" else "aus"}", { c, p, _ -> c.setForceHeater(p, on) })
+            })
+            .addItem(toggle("Urlaubsmodus", "", s.holidayTimer) { on ->
+                send("Urlaubsmodus ${if (on) "ein" else "aus"}", { c, p, _ -> c.setHolidayTimer(p, on) })
+            })
+            .addItem(toggle("Wärmepumpe", if (s.on) "Ein" else "Aus", s.on) { on ->
+                send("Wärmepumpe ${if (on) "ein" else "aus"}", { c, p, _ -> c.setPower(p, on) })
+            })
+            .build()
+        return ListTemplate.Builder().setTitle("Weitere Funktionen").setHeaderAction(Action.BACK).setSingleList(list).build()
+    }
+}
