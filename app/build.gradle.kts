@@ -30,7 +30,7 @@ android {
         }
         create("play") {
             dimension = "dist"
-            applicationId = "de.onur.lwp"
+            applicationId = "com.lwp.meineapp"
             buildConfigField("boolean", "CAR_FULL_CONTROL", "false")
         }
     }

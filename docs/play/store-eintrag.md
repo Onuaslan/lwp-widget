@@ -1,7 +1,7 @@
 # Play-Store-Eintrag (Vorschlag)
 
 **App-Name:** LWP – Wärmepumpe im Auto
-**Paket-ID:** de.onur.lwp (Variante `play`, nie mehr ändern)
+**Paket-ID:** com.lwp.meineapp (Variante `play`, nie mehr ändern)
 **Kategorie:** Haus & Wohnen (Tools geht auch)
 **Android Auto:** Formfaktor „Android Auto“, App-Kategorie IoT
 

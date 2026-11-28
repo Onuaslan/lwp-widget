@@ -53,7 +53,7 @@ Die Oberfläche zeichnet das Auto selbst aus festen Vorlagen (Liste, Detailseite
 Es gibt zwei Varianten derselben App:
 
 - **full** (GitHub-APK, Paket `de.onur.aquarea.widget`): im Auto alle Funktionen inkl. Sollwerte und Betriebsart.
-- **play** (AAB für die Play Console, Paket `de.onur.lwp`): im Auto nur, was Googles IoT-Regeln während der Fahrt erlauben. Status und Verbrauch, dazu die Ein/Aus-Schalter. Sollwerte, Betriebsart und Leise/Powerful sind dort nur zu sehen und werden am Handy geändert.
+- **play** (AAB für die Play Console, Paket `com.lwp.meineapp`): im Auto nur, was Googles IoT-Regeln während der Fahrt erlauben. Status und Verbrauch, dazu die Ein/Aus-Schalter. Sollwerte, Betriebsart und Leise/Powerful sind dort nur zu sehen und werden am Handy geändert.
 
 Jeder Build legt das AAB als Artefakt `LWP-Play-AAB` ab. Hochladbar ist es nur mit eigenem Schlüssel (Secrets `SIGNING_KEYSTORE_B64` und `SIGNING_PASSWORD`). Texte, Datenschutz und Grafiken für den Store-Eintrag: [docs/play/store-eintrag.md](docs/play/store-eintrag.md), [docs/datenschutz.md](docs/datenschutz.md).
 
