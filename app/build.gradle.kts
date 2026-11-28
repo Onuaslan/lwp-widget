@@ -20,18 +20,21 @@ android {
 
     // Zwei Varianten derselben App:
     // - full: per Sideload (GitHub-APK), im Auto alle Funktionen inkl. Sollwerte
-    // - play: für den Play Store, im Auto nur, was Googles IoT-Regeln während der Fahrt erlauben
-    //   (Status, Verbrauch, Ein/Aus-Schalter). Eigene, feste Paket-ID, damit beide nebeneinander laufen.
+    // - play: für den Play Store, eigene feste Paket-ID aus der Play Console. Auf Onurs Wunsch
+    //   ebenfalls mit allen Funktionen im Auto (Risiko: Google kann die Auto-Freigabe ablehnen,
+    //   dann CAR_FULL_CONTROL hier auf false setzen).
     flavorDimensions += "dist"
     productFlavors {
         create("full") {
             dimension = "dist"
             buildConfigField("boolean", "CAR_FULL_CONTROL", "true")
+            buildConfigField("boolean", "STRICT_CAR_HOSTS", "false")
         }
         create("play") {
             dimension = "dist"
             applicationId = "com.lwp.meineapp"
-            buildConfigField("boolean", "CAR_FULL_CONTROL", "false")
+            buildConfigField("boolean", "CAR_FULL_CONTROL", "true")
+            buildConfigField("boolean", "STRICT_CAR_HOSTS", "true")
         }
     }
     buildFeatures { buildConfig = true }

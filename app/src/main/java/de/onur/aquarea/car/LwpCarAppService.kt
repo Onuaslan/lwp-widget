@@ -13,7 +13,7 @@ import de.onur.aquarea.BuildConfig
  */
 class LwpCarAppService : CarAppService() {
     override fun createHostValidator(): HostValidator =
-        if (BuildConfig.CAR_FULL_CONTROL) HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        if (!BuildConfig.STRICT_CAR_HOSTS) HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         else HostValidator.Builder(applicationContext)
             .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
             .build()
