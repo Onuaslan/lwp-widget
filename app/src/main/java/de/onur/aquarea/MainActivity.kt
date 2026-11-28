@@ -28,6 +28,7 @@ import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
 import de.onur.aquarea.api.ModeCommand
 import de.onur.aquarea.api.Operation
+import de.onur.aquarea.api.PowerfulTime
 import de.onur.aquarea.api.activity
 import de.onur.aquarea.api.coolingSupported
 import de.onur.aquarea.api.operation
@@ -317,6 +318,33 @@ class MainActivity : Activity() {
             content.addView(card)
         }
 
+        // Weitere Funktionen: Leise, Powerful, Heizstab, Urlaub
+        content.addView(text("Weitere Funktionen", bold = true).also { (it.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = dp(8) })
+        val quietNext = (status.quietMode + 1) % 4
+        val powerNext = PowerfulTime.entries[(PowerfulTime.fromApi(status.powerful).ordinal + 1) % PowerfulTime.entries.size]
+        val extraTiles = listOf(
+            modeTile(R.drawable.ic_ui_quiet, "Leise", status.quietMode > 0, 30, if (status.quietMode == 0) "Aus" else "Stufe ${status.quietMode}") {
+                control("Leise-Modus", if (quietNext == 0) "Aus" else "Stufe $quietNext", { if (it.quietMode == 0) "Aus" else "Stufe ${it.quietMode}" }) { c, p, _ -> c.setQuietMode(p, quietNext) }
+            },
+            modeTile(R.drawable.ic_ui_bolt, "Powerful", status.powerful > 0, 30, PowerfulTime.fromApi(status.powerful).label) {
+                control("Powerful", powerNext.label, { PowerfulTime.fromApi(it.powerful).label }) { c, p, _ -> c.setPowerful(p, powerNext) }
+            },
+            modeTile(R.drawable.ic_ui_heater, "Heizstab", status.forceHeater, 30, onOff(status.forceHeater)) {
+                control("Zusatzheizung", onOff(!status.forceHeater), { onOff(it.forceHeater) }) { c, p, _ -> c.setForceHeater(p, !status.forceHeater) }
+            },
+            modeTile(R.drawable.ic_ui_holiday, "Urlaub", status.holidayTimer, 30, onOff(status.holidayTimer)) {
+                control("Urlaubsmodus", onOff(!status.holidayTimer), { onOff(it.holidayTimer) }) { c, p, _ -> c.setHolidayTimer(p, !status.holidayTimer) }
+            },
+        )
+        extraTiles.chunked(2).forEachIndexed { r, rowTiles ->
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = if (r == 1) dp(14) else dp(8) }
+            }
+            rowTiles.forEachIndexed { k, v -> line.addView(v, LinearLayout.LayoutParams(0, dp(96), 1f).apply { if (k == 0) marginEnd = dp(8) }) }
+            content.addView(line)
+        }
+
         renderChangeLog()
         content.addView(pill("Aktualisieren") { reload() })
         if (!hasWidget()) {
@@ -431,7 +459,7 @@ class MainActivity : Activity() {
     ).apply { cornerRadius = radius.toFloat() }
 
     /** Kachel für eine Betriebsart mit dem Original-Symbol; aktiv = Farbverlauf. */
-    private fun modeTile(res: Int, label: String, on: Boolean, onClick: () -> Unit) = LinearLayout(this).apply {
+    private fun modeTile(res: Int, label: String, on: Boolean, iconDp: Int = 40, sub: String? = null, onClick: () -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         val fg = if (on) 0xFF0E2328.toInt() else 0xFFBFD8DA.toInt()
@@ -443,12 +471,15 @@ class MainActivity : Activity() {
             setColorFilter(fg)
             alpha = if (on) 1f else 0.8f
             scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(if (iconDp == 40) 56 else iconDp), dp(iconDp))
         })
         addView(TextView(context).apply {
             text = label; gravity = Gravity.CENTER_HORIZONTAL; textSize = 12f
             setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, dp(6), 0, 0)
         })
+        sub?.let {
+            addView(TextView(context).apply { text = it; gravity = Gravity.CENTER_HORIZONTAL; textSize = 11f; setTextColor(fg); alpha = 0.8f })
+        }
     }
 
     private fun icon(res: Int, color: Int, sizeDp: Int) = ImageView(this).apply {
