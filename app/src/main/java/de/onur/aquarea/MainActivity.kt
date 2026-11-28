@@ -253,11 +253,11 @@ class MainActivity : Activity() {
         // Betriebsart: alle Stufen wie am Panel und im Widget, aktive Art mit Farbverlauf
         val activeOp = status.operation
         val opTiles = listOf(
-            Triple(Operation.HEAT_AND_WATER, R.drawable.mode_heat_water, "Heizen + WW"),
-            Triple(Operation.HEAT, R.drawable.mode_heat, "Heizen"),
-            Triple(Operation.WATER, R.drawable.mode_water, "Warmwasser"),
-            Triple(Operation.COOL_AND_WATER, R.drawable.mode_cool_water, "Kühlen + WW"),
-            Triple(Operation.COOL, R.drawable.mode_cool, "Kühlen"),
+            Triple(Operation.HEAT_AND_WATER, R.drawable.ic_ui_mode_heat_water, "Heizen + WW"),
+            Triple(Operation.HEAT, R.drawable.ic_ui_mode_heat, "Heizen"),
+            Triple(Operation.WATER, R.drawable.ic_ui_mode_water, "Warmwasser"),
+            Triple(Operation.COOL_AND_WATER, R.drawable.ic_ui_mode_cool_water, "Kühlen + WW"),
+            Triple(Operation.COOL, R.drawable.ic_ui_mode_cool, "Kühlen"),
         ).filter { status.coolingSupported || !it.first.cooling }
         val modeTiles = mutableListOf<View>()
         for ((op, res, label) in opTiles) {
@@ -266,7 +266,7 @@ class MainActivity : Activity() {
             }
         }
         status.tank?.let {
-            modeTiles += modeTile(R.drawable.mode_force_dhw, "Notbetrieb WW", status.forceHotWater) {
+            modeTiles += modeTile(R.drawable.ic_ui_mode_force, "Notbetrieb WW", status.forceHotWater) {
                 control("Notbetrieb WW", onOff(!status.forceHotWater), { onOff(it.forceHotWater) }) { c, p, _ -> c.setForceHotWater(p, !status.forceHotWater) }
             }
         }
