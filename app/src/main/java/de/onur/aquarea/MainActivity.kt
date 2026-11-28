@@ -72,18 +72,37 @@ class MainActivity : Activity() {
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_logo_air_animated)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(64), dp(64), dp(64), dp(64))
+        }
+        val name = TextView(this).apply {
+            text = "WP Control"
+            textSize = 28f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(0xFFFFFFFF.toInt())
+            gravity = Gravity.CENTER
+        }
+        val by = TextView(this).apply {
+            text = "by Onuaslan"
+            textSize = 15f
+            setTextColor(0xFF9FC3C9.toInt())
+            gravity = Gravity.CENTER
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(logo, LinearLayout.LayoutParams(dp(200), dp(200)))
+            addView(name, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(by, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) })
         }
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(getColor(R.color.splash_bg))
             isClickable = true
-            addView(logo, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         frame.addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         (logo.drawable as? AnimatedVectorDrawable)?.start()
         overlay.postDelayed({
             overlay.animate().alpha(0f).setDuration(260).withEndAction { frame.removeView(overlay) }.start()
-        }, 950)
+        }, 1300)
     }
 
     override fun onDestroy() {

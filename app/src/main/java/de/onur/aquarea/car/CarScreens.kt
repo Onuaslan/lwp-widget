@@ -186,7 +186,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
      * Startbild beim ersten Laden: Logo, Name und Hinweis. Im Auto sind keine eigenen Animationen
      * erlaubt, daher bleibt das Bild statisch und verschwindet, sobald die Daten da sind.
      */
-    private fun startScreen(): Template = MessageTemplate.Builder("Lade Daten von der Wärmepumpe …")
+    private fun startScreen(): Template = MessageTemplate.Builder("WP Control by Onuaslan\nLade Daten von der Wärmepumpe …")
         .setTitle("WP Control")
         .setHeaderAction(Action.APP_ICON)
         .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_launcher_foreground)).build())
