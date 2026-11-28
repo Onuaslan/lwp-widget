@@ -27,7 +27,10 @@ import android.widget.Toast
 import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
 import de.onur.aquarea.api.ModeCommand
+import de.onur.aquarea.api.Operation
 import de.onur.aquarea.api.activity
+import de.onur.aquarea.api.coolingSupported
+import de.onur.aquarea.api.operation
 import java.util.concurrent.Executors
 
 /**
@@ -246,33 +249,37 @@ class MainActivity : Activity() {
         if (status.faults.isNotEmpty()) hero.addView(text("⚠ ${status.faults.joinToString()}", color = 0xFFFFC2B8.toInt()))
         content.addView(hero)
 
-        // Betriebsart: aktive Art mit Farbverlauf
-        val active = modeLabel(status)
-        val modes = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(14) }
-        }
-        for ((i, m) in ModeCommand.entries.withIndex()) {
-            val on = m.label == active
-            val ic = when (m) {
-                ModeCommand.HEAT -> R.drawable.ic_ui_flame
-                ModeCommand.COOL -> R.drawable.ic_ui_snow
-                else -> R.drawable.ic_ui_sun
+        // Betriebsart: alle Stufen wie am Panel und im Widget, aktive Art mit Farbverlauf
+        val activeOp = status.operation
+        val opTiles = listOf(
+            Triple(Operation.HEAT_AND_WATER, R.drawable.mode_heat_water, "Heizen + WW"),
+            Triple(Operation.HEAT, R.drawable.mode_heat, "Heizen"),
+            Triple(Operation.WATER, R.drawable.mode_water, "Warmwasser"),
+            Triple(Operation.COOL_AND_WATER, R.drawable.mode_cool_water, "Kühlen + WW"),
+            Triple(Operation.COOL, R.drawable.mode_cool, "Kühlen"),
+        ).filter { status.coolingSupported || !it.first.cooling }
+        val modeTiles = mutableListOf<View>()
+        for ((op, res, label) in opTiles) {
+            modeTiles += modeTile(res, label, op == activeOp) {
+                control("Betriebsart", op.label, { it.operation.label }) { c, p, s -> c.setOperation(p, s, op) }
             }
-            val fg = if (on) 0xFF0E2328.toInt() else 0xFFBFD8DA.toInt()
-            val b = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = if (on) gradient(dp(18)) else GradientDrawable().apply { setColor(0x14FFFFFF); cornerRadius = dp(18).toFloat() }
-                setPadding(0, dp(12), 0, dp(12))
-                isClickable = true
-                setOnClickListener { control("Modus", m.label, ::modeLabel) { c, p, s -> c.setMode(p, s, m) } }
-                addView(icon(ic, fg, 22))
-                addView(TextView(context).apply { text = m.label; gravity = Gravity.CENTER_HORIZONTAL; textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, dp(4), 0, 0) })
-            }
-            modes.addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i < ModeCommand.entries.size - 1) marginEnd = dp(8) })
         }
-        content.addView(modes)
+        status.tank?.let {
+            modeTiles += modeTile(R.drawable.mode_force_dhw, "Notbetrieb WW", status.forceHotWater) {
+                control("Notbetrieb WW", onOff(!status.forceHotWater), { onOff(it.forceHotWater) }) { c, p, _ -> c.setForceHotWater(p, !status.forceHotWater) }
+            }
+        }
+        modeTiles.chunked(3).forEachIndexed { r, rowTiles ->
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = if (r == (modeTiles.size - 1) / 3) dp(14) else dp(8) }
+            }
+            for (k in 0 until 3) {
+                val v = rowTiles.getOrNull(k) ?: View(this)
+                line.addView(v, LinearLayout.LayoutParams(0, dp(84), 1f).apply { if (k < 2) marginEnd = dp(8) })
+            }
+            content.addView(line)
+        }
 
         // Zonen
         for (zone in status.zones) {
@@ -422,6 +429,27 @@ class MainActivity : Activity() {
     private fun gradient(radius: Int) = GradientDrawable(
         GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3FD6C6.toInt(), 0xFFFFC14D.toInt(), 0xFFFF6B3D.toInt()),
     ).apply { cornerRadius = radius.toFloat() }
+
+    /** Kachel für eine Betriebsart mit dem Original-Symbol; aktiv = Farbverlauf. */
+    private fun modeTile(res: Int, label: String, on: Boolean, onClick: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        val fg = if (on) 0xFF0E2328.toInt() else 0xFFBFD8DA.toInt()
+        background = if (on) gradient(dp(18)) else GradientDrawable().apply { setColor(0x14FFFFFF); cornerRadius = dp(18).toFloat() }
+        isClickable = true
+        setOnClickListener { onClick() }
+        addView(ImageView(context).apply {
+            setImageResource(res)
+            setColorFilter(fg)
+            alpha = if (on) 1f else 0.8f
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40))
+        })
+        addView(TextView(context).apply {
+            text = label; gravity = Gravity.CENTER_HORIZONTAL; textSize = 12f
+            setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, dp(6), 0, 0)
+        })
+    }
 
     private fun icon(res: Int, color: Int, sizeDp: Int) = ImageView(this).apply {
         setImageResource(res)
