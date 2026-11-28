@@ -89,6 +89,54 @@ class Repository private constructor(private val context: Context) {
         return refresh()
     }
 
+    val changeLog = ChangeLog(context)
+
+    /**
+     * Änderung nachvollziehbar senden: Eintrag im [ChangeLog] anlegen, Befehl senden, danach den
+     * Status der Pumpe mehrmals neu lesen, bis [read] den Zielwert [target] meldet (bestätigt)
+     * oder die Wartezeit um ist (nicht bestätigt). Jeder Zwischenschritt geht an [onStep].
+     * Blockiert bis zu ca. 20 s – nicht im Main-Thread aufrufen.
+     */
+    fun tracked(
+        source: String,
+        what: String,
+        target: String,
+        read: (HeatPumpStatus) -> String?,
+        action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
+        onStep: (ChangeLog.Entry) -> Unit = {},
+    ): ChangeLog.Entry {
+        val now = System.currentTimeMillis()
+        val current = storage.status
+        var entry = ChangeLog.Entry(now, now, source, what, current?.let(read), target, ChangeLog.Result.SENDING)
+        fun step(e: ChangeLog.Entry): ChangeLog.Entry { changeLog.put(e); onStep(e); return e }
+        step(entry)
+        try {
+            val pump = pump()
+            action(client, pump, current ?: client.status(pump))
+            entry = step(entry.copy(result = ChangeLog.Result.SENT))
+            var actual: String? = null
+            // Die Pumpe übernimmt Befehle mit Verzögerung: nach 3, 8 und 18 s nachsehen
+            for (wait in longArrayOf(3000, 5000, 10000)) {
+                Thread.sleep(wait)
+                val s = runCatching { client.status(pump) }.getOrNull() ?: continue
+                storage.status = s
+                storage.lastRefresh = System.currentTimeMillis()
+                actual = read(s)
+                if (actual == target) {
+                    return step(entry.copy(result = ChangeLog.Result.CONFIRMED, detail = actual, checkedAt = System.currentTimeMillis()))
+                }
+            }
+            return step(entry.copy(
+                result = ChangeLog.Result.NOT_CONFIRMED,
+                detail = actual ?: "keine Antwort",
+                checkedAt = System.currentTimeMillis(),
+            ))
+        } catch (e: Exception) {
+            val msg = if (e is NeedsLoginException) "Anmeldung abgelaufen" else e.message ?: e.javaClass.simpleName
+            return step(entry.copy(result = ChangeLog.Result.ERROR, detail = msg, checkedAt = System.currentTimeMillis()))
+        }
+    }
+
     private fun installedComfortCloudVersion(): String? = runCatching {
         val pm = context.packageManager
         val info = if (Build.VERSION.SDK_INT >= 33) {
