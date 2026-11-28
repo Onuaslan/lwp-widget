@@ -33,6 +33,9 @@ android {
         create("play") {
             dimension = "dist"
             applicationId = "com.lwp.meineapp"
+            // Play-Versionsnummer = 1000 + GitHub-Lauf: steigt mit jedem Build und liegt sicher über
+            // allen bisherigen Uploads (die erste Play-Version war 31).
+            versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
             buildConfigField("boolean", "CAR_FULL_CONTROL", "true")
             buildConfigField("boolean", "STRICT_CAR_HOSTS", "true")
         }
