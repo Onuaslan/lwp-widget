@@ -143,7 +143,7 @@ class MainActivity : Activity() {
         live.addView(row("Modus", status.mode.label))
         if (status.faults.isNotEmpty()) live.addView(row("Fehler", status.faults.joinToString()))
         live.addView(button(if (status.on) "Wärmepumpe ausschalten" else "Wärmepumpe einschalten") {
-            control { c, p, _ -> c.setPower(p, !status.on) }
+            control("Wärmepumpe", onOff(!status.on), { onOff(it.on) }) { c, p, _ -> c.setPower(p, !status.on) }
         })
         content.addView(live)
 
@@ -162,8 +162,8 @@ class MainActivity : Activity() {
                 else -> "$set °C"
             }
             card.addView(stepper("Soll", setLabel, enabled = set != null,
-                onMinus = { if (set != null && set > min) control { c, p, _ -> c.setZoneTemperature(p, zone.id, set - 1, cooling) } },
-                onPlus = { if (set != null && set < max) control { c, p, _ -> c.setZoneTemperature(p, zone.id, set + 1, cooling) } },
+                onMinus = { if (set != null && set > min) control("${zone.name}-Soll", "${set - 1}", zoneSet(zone.id, cooling)) { c, p, _ -> c.setZoneTemperature(p, zone.id, set - 1, cooling) } },
+                onPlus = { if (set != null && set < max) control("${zone.name}-Soll", "${set + 1}", zoneSet(zone.id, cooling)) { c, p, _ -> c.setZoneTemperature(p, zone.id, set + 1, cooling) } },
             ))
             content.addView(card)
         }
@@ -175,11 +175,11 @@ class MainActivity : Activity() {
             card.addView(row("Ist", tank.temperatureNow?.let { "$it °C" } ?: "–"))
             val set = tank.heatSet
             card.addView(stepper("Soll", set?.let { "$it °C" } ?: "–", enabled = set != null,
-                onMinus = { if (set != null && set > (tank.heatMin ?: 40)) control { c, p, _ -> c.setTankTemperature(p, set - 1) } },
-                onPlus = { if (set != null && set < (tank.heatMax ?: 65)) control { c, p, _ -> c.setTankTemperature(p, set + 1) } },
+                onMinus = { if (set != null && set > (tank.heatMin ?: 40)) control("Warmwasser-Soll", "${set - 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set - 1) } },
+                onPlus = { if (set != null && set < (tank.heatMax ?: 65)) control("Warmwasser-Soll", "${set + 1}", { it.tank?.heatSet?.toString() }) { c, p, _ -> c.setTankTemperature(p, set + 1) } },
             ))
             card.addView(button(if (tank.on) "Warmwasser ausschalten" else "Warmwasser einschalten") {
-                control { c, p, s -> c.setTankPower(p, s, !tank.on) }
+                control("Warmwasser", onOff(!tank.on), { onOff(it.tank?.on == true) }) { c, p, s -> c.setTankPower(p, s, !tank.on) }
             })
             content.addView(card)
         }
@@ -189,12 +189,13 @@ class MainActivity : Activity() {
         modes.addView(text("Modus setzen", bold = true))
         val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (m in ModeCommand.entries) {
-            modeRow.addView(button(m.label) { control { c, p, s -> c.setMode(p, s, m) } },
+            modeRow.addView(button(m.label) { control("Modus", m.label, ::modeLabel) { c, p, s -> c.setMode(p, s, m) } },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
         }
         modes.addView(modeRow)
         content.addView(modes)
 
+        renderChangeLog()
         content.addView(button("Aktualisieren") { reload() })
         if (!hasWidget()) {
             content.addView(text(
@@ -230,12 +231,52 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun control(action: (de.onur.aquarea.api.ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit) {
-        background({ repo.control(action) }) {
-            toast("Befehl gesendet")
+    /** Änderung senden und nachverfolgen; das Ergebnis steht danach im Änderungsprotokoll. */
+    private fun control(
+        what: String,
+        target: String,
+        read: (HeatPumpStatus) -> String?,
+        action: (de.onur.aquarea.api.ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
+    ) {
+        toast("$what → $target: wird gesendet …")
+        background({
+            repo.tracked("Handy", what, target, read, action) { e ->
+                if (e.result == ChangeLog.Result.SENT) runOnUiThread {
+                    if (!isFinishing && !isDestroyed) { toast("$what → $target: gesendet, prüfe …"); render() }
+                }
+            }
+        }) { e ->
+            toast("$what → $target: ${e.summary}")
             LwpWidgetProvider.renderAll(this)
             render()
         }
+    }
+
+    private fun onOff(v: Boolean) = if (v) "ein" else "aus"
+
+    private fun zoneSet(id: Int, cooling: Boolean): (HeatPumpStatus) -> String? = { s ->
+        s.zones.firstOrNull { it.id == id }?.let { if (cooling) it.coolSet else it.heatSet }?.toString()
+    }
+
+    private fun modeLabel(s: HeatPumpStatus) = when (s.mode) {
+        de.onur.aquarea.api.Mode.HEAT -> ModeCommand.HEAT.label
+        de.onur.aquarea.api.Mode.COOL -> ModeCommand.COOL.label
+        de.onur.aquarea.api.Mode.AUTO_HEAT, de.onur.aquarea.api.Mode.AUTO_COOL -> ModeCommand.AUTO.label
+        else -> "Aus"
+    }
+
+    /** Die letzten Änderungen mit Ergebnis, damit man sieht, ob sie bei der Pumpe angekommen sind. */
+    private fun renderChangeLog() {
+        val entries = repo.changeLog.all()
+        val card = card()
+        card.addView(text("Änderungsprotokoll", bold = true))
+        if (entries.isEmpty()) card.addView(text("Noch keine Änderungen gesendet.", secondary = true))
+        entries.take(15).forEach { e ->
+            card.addView(text("${e.clock}  ${e.title}", bold = false))
+            card.addView(text("${e.summary} · ${e.origin}", secondary = true, small = true))
+        }
+        if (entries.isNotEmpty()) card.addView(button("Protokoll leeren") { repo.changeLog.clear(); render() })
+        content.addView(card)
     }
 
     private fun <T> background(work: () -> T, done: (T) -> Unit) {

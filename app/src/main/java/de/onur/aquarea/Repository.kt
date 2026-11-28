@@ -36,6 +36,7 @@ class Repository private constructor(private val context: Context) {
     fun logout() {
         client.logout()
         storage.clearAll()
+        changeLog.clear()
     }
 
     fun pumps(): List<HeatPump> = client.heatPumps()
