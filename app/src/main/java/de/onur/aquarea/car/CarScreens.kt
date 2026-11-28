@@ -6,6 +6,7 @@ import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
+import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.ItemList
@@ -86,16 +87,21 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
         text.filter { it.isNotBlank() }.take(2).forEach { addText(it) }
     }
 
-    protected fun browse(title: String, text: String, open: () -> Screen) =
-        row(title, text).setBrowsable(true).setOnClickListener { screenManager.push(open()) }.build()
+    /** Farbiges Symbol in den Logo-Farben (das Auto darf die Farbe an die Lesbarkeit anpassen). */
+    protected fun tinted(res: Int, color: Int): CarIcon = CarIcon.Builder(IconCompat.createWithResource(carContext, res))
+        .setTint(CarColor.createCustom(color, color)).build()
+
+    protected fun browse(title: String, text: String, icon: CarIcon? = null, open: () -> Screen) =
+        row(title, text).apply { icon?.let { setImage(it) } }
+            .setBrowsable(true).setOnClickListener { screenManager.push(open()) }.build()
 
     /**
      * Feineinstellung (Sollwert, Betriebsart, Stufen). Die Play-Variante zeigt im Auto nur den Wert,
      * weil Googles IoT-Regeln (IT-1) solche Einstellungen während der Fahrt nicht erlauben.
      */
-    protected fun setting(title: String, text: String, open: () -> Screen) =
-        if (BuildConfig.CAR_FULL_CONTROL) browse(title, text, open)
-        else row(title, text).build()
+    protected fun setting(title: String, text: String, icon: CarIcon? = null, open: () -> Screen) =
+        if (BuildConfig.CAR_FULL_CONTROL) browse(title, text, icon, open)
+        else row(title, text).apply { icon?.let { setImage(it) } }.build()
 
     protected fun toggle(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) =
         row(title, text).setToggle(Toggle.Builder { onChange(it) }.setChecked(checked).build()).build()
@@ -158,24 +164,31 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
                 recentChange()?.let { "${it.result.symbol} ${it.title}: ${it.result.label}" }
                     ?: ("Vorlauf ${t(s.flowTemperature)} · WW ${t(s.tank?.temperatureNow)}" +
                         (repo.storage.lastError?.let { " · ⚠ $it" } ?: "")),
+                tinted(when (s.activity) {
+                    de.onur.aquarea.api.Activity.COOLING, de.onur.aquarea.api.Activity.DEFROST -> R.drawable.ic_ui_snow
+                    de.onur.aquarea.api.Activity.HOT_WATER -> R.drawable.ic_ui_drop
+                    else -> R.drawable.ic_ui_flame
+                }, 0xFFFF9A4D.toInt()),
             ) { StatusScreen(carContext) })
-            .addItem(setting("Betriebsart", s.operation.label) { ModeScreen(carContext) })
+            .addItem(setting("Betriebsart", s.operation.label, tinted(R.drawable.ic_ui_sun, 0xFFFFC14D.toInt())) { ModeScreen(carContext) })
         if (zone != null) {
             val set = if (s.mode.isCooling) zone.coolSet else zone.heatSet
             val unit = if (zone.isOffset) "Verschiebung ${set ?: "–"}" else "Soll ${t(set)}"
-            list.addItem(setting(zone.name, "$unit · Ist ${t(zone.temperatureNow)}") { TemperatureScreen(carContext, Target.ZONE) })
+            list.addItem(setting(zone.name, "$unit · Ist ${t(zone.temperatureNow)}", tinted(R.drawable.ic_ui_home, 0xFF3FD6C6.toInt())) { TemperatureScreen(carContext, Target.ZONE) })
         }
         s.tank?.let { tank ->
             list.addItem(setting(
                 "Warmwasser" + if (tank.on) "" else " (aus)",
                 "Soll ${t(tank.heatSet)} · Ist ${t(tank.temperatureNow)}",
+                tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt()),
             ) { TemperatureScreen(carContext, Target.TANK) })
         }
         list.addItem(browse(
             "Verbrauch heute",
             day?.let { kwh(it.total) } ?: "noch keine Daten",
+            tinted(R.drawable.ic_ui_flow, 0xFF5AB8FF.toInt()),
         ) { ConsumptionScreen(carContext) })
-        list.addItem(browse("Weitere Funktionen", extrasSummary(s)) { ExtrasScreen(carContext) })
+        list.addItem(browse("Weitere Funktionen", extrasSummary(s), tinted(R.drawable.ic_ui_power, 0xFFB69CFF.toInt())) { ExtrasScreen(carContext) })
         return builder.setSingleList(list.build()).build()
     }
 
