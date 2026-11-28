@@ -140,8 +140,9 @@ object ChartRenderer {
             c.drawText("Noch keine Verbrauchsdaten", (left + right) / 2, (top + bottom) / 2, axis)
         }
 
-        // Stunden-Beschriftung 0, 2, … 22
-        for (hour in 0..22 step 2) {
+        // Stunden-Beschriftung 0, 2, … 22 – bei wenig Platz nur 0, 4, … 20
+        val labelStep = if (slot * 2 >= axis.measureText("22") + dp(6f)) 2 else 4
+        for (hour in 0..22 step labelStep) {
             val cx = left + slot * hour + slot / 2f
             c.drawText(hour.toString(), cx, h - dp(5f), axis)
         }
