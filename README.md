@@ -33,6 +33,12 @@ Die App bringt eigene Bildschirme für Android Auto mit (Car App Library, Katego
 - **Weitere Funktionen:** Warmwasser erzwingen, Leise-Modus (Stufe 1–3), Powerful (30/60/90 min), Zusatzheizung erzwingen, Urlaubsmodus, Ein/Aus
 - **Verbrauch:** heute und gestern, aufgeteilt nach Heizen, WW, Kühlen
 
+So etwa sieht es aus (nachgezeichnete Vorschau, kein echter Screenshot; das Auto bestimmt Farben und Schrift selbst):
+
+![Android Auto Startseite](docs/android-auto/auto-1-home.png)
+
+Weitere Bildschirme: [Betriebsart](docs/android-auto/auto-2-mode.png), [Sollwert](docs/android-auto/auto-3-temp.png), [Verbrauch](docs/android-auto/auto-4-cons.png), [Weitere Funktionen](docs/android-auto/auto-5-extras.png)
+
 Weil die App nicht aus dem Play Store kommt, muss Android Auto einmalig Apps aus unbekannten Quellen zulassen:
 
 1. Android-Auto-Einstellungen auf dem Handy öffnen (Einstellungen → Verbundene Geräte → Android Auto).
