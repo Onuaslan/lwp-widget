@@ -1,6 +1,8 @@
 package de.onur.aquarea.car
 
 import android.os.Handler
+import android.text.SpannableString
+import android.text.Spanned
 import android.os.Looper
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -8,6 +10,9 @@ import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.ForegroundCarColorSpan
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridTemplate
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
@@ -98,6 +103,16 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
     protected fun tinted(res: Int, color: Int): CarIcon = CarIcon.Builder(IconCompat.createWithResource(carContext, res))
         .setTint(CarColor.createCustom(color, color)).build()
 
+    /** Text in einer der Standardfarben des Autos (andere Farben darf das Auto nicht überall darstellen). */
+    protected fun colored(text: String, color: CarColor): CharSequence = SpannableString(text).apply {
+        setSpan(ForegroundCarColorSpan.create(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    /** Kachel für die Startseite; ohne [open] ist sie nur eine Anzeige. */
+    protected fun tile(title: String, text: String, icon: CarIcon, open: (() -> Screen)?) =
+        GridItem.Builder().setTitle(title).setText(text).setImage(icon, GridItem.IMAGE_TYPE_ICON)
+            .apply { open?.let { o -> setOnClickListener { screenManager.push(o()) } } }.build()
+
     protected fun browse(title: String, text: String, icon: CarIcon? = null, open: () -> Screen) =
         row(title, text).apply { icon?.let { setImage(it) } }
             .setBrowsable(true).setOnClickListener { screenManager.push(open()) }.build()
@@ -152,8 +167,8 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
         val refresh = ActionStrip.Builder()
             .addAction(Action.Builder().setTitle(if (loading) "Lädt …" else "Aktualisieren").setOnClickListener { reload() }.build())
             .build()
-        val builder = ListTemplate.Builder()
-            .setTitle(s?.name ?: "Wärmepumpe")
+        val builder = GridTemplate.Builder()
+            .setTitle(s?.let { "${it.name} · Außen ${t(it.outdoorTemperature)}" } ?: "Wärmepumpe")
             .setHeaderAction(Action.APP_ICON)
             .setActionStrip(refresh)
 
@@ -166,37 +181,38 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
 
         val zone = s.zones.firstOrNull()
         val day = today()
+        val fullControl = BuildConfig.CAR_FULL_CONTROL
         val list = ItemList.Builder()
-            .addItem(browse(
-                "${s.activity.label} · Außen ${t(s.outdoorTemperature)}",
-                recentChange()?.let { "${it.result.symbol} ${it.title}: ${it.result.label}" }
-                    ?: ("Vorlauf ${t(s.flowTemperature)} · WW ${t(s.tank?.temperatureNow)}" +
-                        (repo.storage.lastError?.let { " · ⚠ $it" } ?: "")),
-                tinted(when (s.activity) {
-                    de.onur.aquarea.api.Activity.COOLING, de.onur.aquarea.api.Activity.DEFROST -> R.drawable.ic_ui_snow
-                    de.onur.aquarea.api.Activity.HOT_WATER -> R.drawable.ic_ui_drop
-                    else -> R.drawable.ic_ui_flame
-                }, 0xFFFF9A4D.toInt()),
-            ) { StatusScreen(carContext) })
-            .addItem(setting("Betriebsart", pending("mode") ?: s.operation.label, tinted(R.drawable.ic_ui_sun, 0xFFFFC14D.toInt())) { ModeScreen(carContext) })
+        // Oben links: was die Pumpe gerade macht, mit Außentemperatur im Titel der Seite
+        list.addItem(tile(
+            s.activity.label,
+            recentChange()?.let { "${it.result.symbol} ${it.title}: ${it.result.label}" }
+                ?: ("Vorlauf ${t(s.flowTemperature)}" + (repo.storage.lastError?.let { " · ⚠ $it" } ?: "")),
+            tinted(when (s.activity) {
+                de.onur.aquarea.api.Activity.COOLING, de.onur.aquarea.api.Activity.DEFROST -> R.drawable.ic_ui_snow
+                de.onur.aquarea.api.Activity.HOT_WATER -> R.drawable.ic_ui_drop
+                else -> R.drawable.ic_ui_flame
+            }, if (s.mode.isCooling) 0xFF5AB8FF.toInt() else 0xFFFF6B3D.toInt()),
+        ) { StatusScreen(carContext) })
+        list.addItem(tile("Betriebsart", pending("mode") ?: s.operation.label, tinted(R.drawable.ic_ui_sun, 0xFFFFC14D.toInt()),
+            if (fullControl) ({ ModeScreen(carContext) }) else null))
         if (zone != null) {
             val set = pending("zone-${zone.id}")?.toIntOrNull() ?: if (s.mode.isCooling) zone.coolSet else zone.heatSet
-            val unit = if (zone.isOffset) "Verschiebung ${set ?: "–"}" else "Soll ${t(set)}"
-            list.addItem(setting(zone.name, "$unit · Ist ${t(zone.temperatureNow)}", tinted(R.drawable.ic_ui_home, 0xFF3FD6C6.toInt())) { TemperatureScreen(carContext, Target.ZONE) })
+            val value = if (zone.isOffset) "Heizkurve ${if ((set ?: 0) > 0) "+" else ""}${set ?: "–"}" else "Soll ${t(set)}"
+            list.addItem(tile(zone.name, value, tinted(R.drawable.ic_ui_home, 0xFF3FD6C6.toInt()),
+                if (fullControl) ({ TemperatureScreen(carContext, Target.ZONE) }) else null))
         }
         s.tank?.let { tank ->
-            list.addItem(setting(
+            list.addItem(tile(
                 "Warmwasser" + if (tank.on) "" else " (aus)",
                 "Soll ${t(pending("tank-set")?.toIntOrNull() ?: tank.heatSet)} · Ist ${t(tank.temperatureNow)}",
                 tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt()),
-            ) { TemperatureScreen(carContext, Target.TANK) })
+                if (fullControl) ({ TemperatureScreen(carContext, Target.TANK) }) else null,
+            ))
         }
-        list.addItem(browse(
-            "Verbrauch heute",
-            day?.let { kwh(it.total) } ?: "noch keine Daten",
-            tinted(R.drawable.ic_ui_flow, 0xFF5AB8FF.toInt()),
-        ) { ConsumptionScreen(carContext) })
-        list.addItem(browse("Weitere Funktionen", extrasSummary(s), tinted(R.drawable.ic_ui_power, 0xFFB69CFF.toInt())) { ExtrasScreen(carContext) })
+        list.addItem(tile("Verbrauch", day?.let { "${kwh(it.total)} heute" } ?: "noch keine Daten",
+            tinted(R.drawable.ic_ui_flow, 0xFF5AB8FF.toInt())) { ConsumptionScreen(carContext) })
+        list.addItem(tile("Weitere", extrasSummary(s), tinted(R.drawable.ic_ui_power, 0xFFB69CFF.toInt())) { ExtrasScreen(carContext) })
         return builder.setSingleList(list.build()).build()
     }
 
@@ -218,7 +234,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
         "Leise ${s.quietMode}".takeIf { s.quietMode > 0 },
         "Powerful".takeIf { s.powerful > 0 },
         "Urlaub".takeIf { s.holidayTimer },
-    ).joinToString(" · ").ifEmpty { "Leise, Powerful, Notbetrieb, Urlaub …" }
+    ).joinToString(" · ").ifEmpty { "Leise, Powerful …" }
 }
 
 /** Ausführlicher Status wie in der App-Übersicht. */
@@ -227,10 +243,13 @@ class StatusScreen(carContext: CarContext) : LwpScreen(carContext) {
         val s = status ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Status").build()
         val stand = java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(s.fetchedAt))
         val pane = Pane.Builder()
-            .addRow(row("Gerade", s.activity.label, if (s.on) "Anlage ein" else "Anlage aus").build())
-            .addRow(row("Temperaturen", "Außen ${t(s.outdoorTemperature)} · Vorlauf ${t(s.flowTemperature)}",
-                "Warmwasser ${t(s.tank?.temperatureNow)}").build())
-            .addRow(row("Betriebsart", s.operation.label, "Modus ${s.mode.label}").build())
+            .addRow(row("Gerade: ${s.activity.label}", if (s.on) "Anlage ein" else "Anlage aus")
+                .setImage(tinted(R.drawable.ic_ui_flame, 0xFFFF6B3D.toInt())).build())
+            .addRow(row("Außen ${t(s.outdoorTemperature)} · Vorlauf ${t(s.flowTemperature)}",
+                "Warmwasser ${t(s.tank?.temperatureNow)}")
+                .setImage(tinted(R.drawable.ic_ui_sun, 0xFF8FD9D0.toInt())).build())
+            .addRow(row("Betriebsart: ${s.operation.label}", "Modus ${s.mode.label}")
+                .setImage(tinted(R.drawable.ic_ui_sun, 0xFFFFC14D.toInt())).build())
             .addRow(row(if (s.faults.isEmpty()) "Keine Störung" else "Störung", s.faults.joinToString(", "), "Stand $stand").build())
             .addAction(Action.Builder().setTitle("Änderungsprotokoll").setOnClickListener { screenManager.push(ChangeLogScreen(carContext)) }.build())
             .build()
@@ -322,17 +341,39 @@ class TemperatureScreen(carContext: CarContext, private val target: Target) : Lw
             ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Solltemperatur").build()
         val r = range(s)
             ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Solltemperatur").build()
-        val k = s.let { key(it) }
+        val k = key(s)
         val waiting = pending(k) != null
         val shown = pending(k)?.toIntOrNull() ?: r.set
-        val value = if (r.offset) "${if ((shown ?: 0) > 0) "+" else ""}${shown ?: "–"}" else t(shown)
+        val isTank = target == Target.TANK
+        // Rot = wärmer, Blau = kälter; Warmwasser-Wert gelb, Heizen rot, Kühlen blau
+        val accent = if (isTank) CarColor.YELLOW else if (s.mode.isCooling) CarColor.BLUE else CarColor.RED
+        fun sign(v: Int) = if (v > 0) "+$v" else "$v"
+        val icon = if (isTank) tinted(R.drawable.ic_ui_drop, 0xFFFF7A6B.toInt()) else tinted(R.drawable.ic_ui_home, 0xFF3FD6C6.toInt())
         val pane = Pane.Builder()
-            .addRow(row("Soll $value", if (waiting) "wird gleich gesendet …" else "Bereich ${r.min} bis ${r.max}").build())
-            .addRow(row("Ist ${t(r.now)}", if (r.offset) "Heizkurve: Wert ist eine Verschiebung" else "").build())
-            .addAction(Action.Builder().setTitle("−").setOnClickListener { step(-1) }.build())
-            .addAction(Action.Builder().setTitle("+").setOnClickListener { step(+1) }.build())
-            .build()
-        return PaneTemplate.Builder(pane).setTitle(r.name).setHeaderAction(Action.BACK).build()
+        if (r.offset) {
+            // Bei der Heizkurve ist der Wert keine Temperatur, sondern eine Verschiebung der Kurve
+            pane.addRow(Row.Builder()
+                .setTitle(colored("Heizkurve: Verschiebung ${shown?.let(::sign) ?: "–"}", accent))
+                .addText(if (waiting) "wird in 2 Sekunden gesendet …" else "Einstellbar von ${sign(r.min)} bis ${sign(r.max)}")
+                .addText("Plus = wärmer, Minus = kälter")
+                .setImage(icon).build())
+            pane.addRow(Row.Builder()
+                .setTitle("Vorlauf aktuell ${t(r.now)}")
+                .addText("Temperatur des Heizwassers, ergibt sich aus der Heizkurve")
+                .setImage(tinted(R.drawable.ic_ui_flow, 0xFFFFB36B.toInt())).build())
+        } else {
+            pane.addRow(Row.Builder()
+                .setTitle(colored("${r.name} Soll ${t(shown)}", accent))
+                .addText(if (waiting) "wird in 2 Sekunden gesendet …" else "Einstellbar von ${r.min} bis ${r.max} °C")
+                .setImage(icon).build())
+            pane.addRow(Row.Builder()
+                .setTitle("Ist ${t(r.now)}")
+                .addText(if (isTank) "Temperatur im Speicher" else "Aktuelle Temperatur")
+                .setImage(tinted(R.drawable.ic_ui_flow, 0xFFFFB36B.toInt())).build())
+        }
+        pane.addAction(Action.Builder().setTitle(if (r.offset) "−  Kälter" else "−  1 °C").setBackgroundColor(CarColor.BLUE).setOnClickListener { step(-1) }.build())
+        pane.addAction(Action.Builder().setTitle(if (r.offset) "+  Wärmer" else "+  1 °C").setBackgroundColor(CarColor.RED).setOnClickListener { step(+1) }.build())
+        return PaneTemplate.Builder(pane.build()).setTitle(r.name).setHeaderAction(Action.BACK).build()
     }
 }
 
