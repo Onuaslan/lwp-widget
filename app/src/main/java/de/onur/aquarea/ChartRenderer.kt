@@ -13,14 +13,14 @@ import kotlin.math.min
 
 /** Zeichnet das Stunden-Balkendiagramm im Stil des Comfort-Cloud-Monitors (Ansicht „Tag“). */
 object ChartRenderer {
-    const val COLOR_HOT_WATER = 0xFFC4706A.toInt()
-    const val COLOR_HEAT = 0xFFE8AD7E.toInt()
-    const val COLOR_COOL = 0xFF8EA8EA.toInt()
-    private const val COLOR_GRID = 0xFFE7E7E9.toInt()
-    private const val COLOR_AXIS_TEXT = 0xFF6B6B70.toInt()
-    private const val COLOR_SMALL_TEXT = 0xFF8A8A90.toInt()
-    const val COLOR_TEMP = 0xFF1C1C1E.toInt()
-    private const val COLOR_EMPTY = 0xFFF1F1F3.toInt()
+    const val COLOR_HOT_WATER = 0xFFFF7A6B.toInt()
+    const val COLOR_HEAT = 0xFFFFB347.toInt()
+    const val COLOR_COOL = 0xFF5AB8FF.toInt()
+    private const val COLOR_GRID = 0x1FFFFFFF.toInt()
+    private const val COLOR_AXIS_TEXT = 0xFF9FB8BC.toInt()
+    private const val COLOR_SMALL_TEXT = 0xFF8FB3B8.toInt()
+    const val COLOR_TEMP = 0xFFEAF6F6.toInt()
+    private const val COLOR_EMPTY = 0x14FFFFFF.toInt()
 
     /**
      * @param density Bildschirmdichte (dp → px)
@@ -105,7 +105,7 @@ object ChartRenderer {
                 // feine weiße Trennlinie zwischen Segmenten
                 y -= segH
                 if (y > totalTop + 1) {
-                    paint.color = 0xFFFFFFFF.toInt()
+                    paint.color = 0xFF132B31.toInt()
                     c.drawRect(bar.left, y - dp(0.6f), bar.right, y + dp(0.6f), paint)
                 }
             }

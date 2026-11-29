@@ -110,6 +110,14 @@ data class HeatPumpStatus(
     val tank: Tank? = null,
     /** „Warmwasser erzwingen“ (Force DHW, am Panel: Wasserhahn mit Pfeil) aktiv */
     val forceHotWater: Boolean = false,
+    /** Leise-Modus: 0 = aus, 1–3 = Stufe (`quietMode`) */
+    val quietMode: Int = 0,
+    /** Powerful: 0 = aus, 1/2/3 = 30/60/90 Minuten (`powerful`) */
+    val powerful: Int = 0,
+    /** Zusatzheizstab erzwingen (`forceHeater`) */
+    val forceHeater: Boolean = false,
+    /** Urlaubsmodus aktiv (`holidayTimer`) */
+    val holidayTimer: Boolean = false,
     val faults: List<String> = emptyList(),
     /** Zeitpunkt des Abrufs, Unix-Millisekunden. */
     val fetchedAt: Long = System.currentTimeMillis(),
@@ -172,6 +180,18 @@ val HeatPumpStatus.operation: Operation
             else -> Operation.NONE
         }
     }
+
+/** Powerful-Dauer, wie in der Comfort-Cloud-App (`powerfulRequest`). */
+enum class PowerfulTime(val apiValue: Int, val label: String) {
+    OFF(0, "Aus"),
+    MIN_30(1, "30 min"),
+    MIN_60(2, "60 min"),
+    MIN_90(3, "90 min");
+
+    companion object {
+        fun fromApi(v: Int?): PowerfulTime = entries.firstOrNull { it.apiValue == v } ?: OFF
+    }
+}
 
 /** Verbrauch einer Stunde in kWh. */
 @Serializable

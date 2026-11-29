@@ -183,6 +183,34 @@ class ComfortCloudClientTest {
     }
 
     @Test
+    fun `quiet, powerful, heater, holiday and defrost commands match aioaquarea`() {
+        val c = client()
+        val pump = HeatPump("HP1", "LWP")
+        fun lastParam() = Json.parseToJsonElement(
+            requests.last { it.path == "/remote/v1/app/common/transfer" }.body.readUtf8()
+        ).jsonObject["bodyParam"]!!.jsonObject
+
+        c.setQuietMode(pump, 2)
+        assertEquals("2", lastParam()["quietMode"].toString())
+        c.setPowerful(pump, PowerfulTime.MIN_60)
+        assertEquals("2", lastParam()["powerfulRequest"].toString())
+        c.setForceHeater(pump, true)
+        assertEquals("1", lastParam()["forceHeater"].toString())
+        c.setHolidayTimer(pump, false)
+        assertEquals("0", lastParam()["holidayTimer"].toString())
+        c.requestDefrost(pump)
+        assertEquals("1", lastParam()["forcedefrost"].toString())
+
+        val s = c.parseStatus(pump, Json.parseToJsonElement(
+            """{"status":{"operationStatus":1,"operationMode":1,"quietMode":3,"powerful":1,"forceHeater":1,"holidayTimer":0}}"""
+        ).jsonObject)
+        assertEquals(3, s.quietMode)
+        assertEquals(PowerfulTime.MIN_30, PowerfulTime.fromApi(s.powerful))
+        assertTrue(s.forceHeater)
+        assertFalse(s.holidayTimer)
+    }
+
+    @Test
     fun `api errors in the message field are raised`() {
         val c = client()
         val pump = HeatPump("HP1", "x")

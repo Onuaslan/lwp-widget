@@ -7,6 +7,11 @@ import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
 import de.onur.aquarea.api.NeedsLoginException
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** Verbindet API-Client, Speicher und Widget. Alle Methoden blockieren (nicht im Main-Thread aufrufen). */
 class Repository private constructor(private val context: Context) {
@@ -36,6 +41,7 @@ class Repository private constructor(private val context: Context) {
     fun logout() {
         client.logout()
         storage.clearAll()
+        changeLog.clear()
     }
 
     fun pumps(): List<HeatPump> = client.heatPumps()
@@ -89,6 +95,98 @@ class Repository private constructor(private val context: Context) {
         return refresh()
     }
 
+    val changeLog = ChangeLog(context)
+
+    /**
+     * Änderung nachvollziehbar senden: Eintrag im [ChangeLog] anlegen, Befehl senden, danach den
+     * Status der Pumpe mehrmals neu lesen, bis [read] den Zielwert [target] meldet (bestätigt)
+     * oder die Wartezeit um ist (nicht bestätigt). Jeder Zwischenschritt geht an [onStep].
+     * Blockiert bis zu ca. 20 s – nicht im Main-Thread aufrufen.
+     */
+    fun tracked(
+        source: String,
+        what: String,
+        target: String,
+        read: (HeatPumpStatus) -> String?,
+        action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
+        onStep: (ChangeLog.Entry) -> Unit = {},
+    ): ChangeLog.Entry {
+        val now = System.currentTimeMillis()
+        val current = storage.status
+        var entry = ChangeLog.Entry(now, now, source, what, current?.let(read), target, ChangeLog.Result.SENDING)
+        fun step(e: ChangeLog.Entry): ChangeLog.Entry { changeLog.put(e); onStep(e); return e }
+        step(entry)
+        try {
+            val pump = pump()
+            action(client, pump, current ?: client.status(pump))
+            entry = step(entry.copy(result = ChangeLog.Result.SENT))
+            var actual: String? = null
+            // Die Pumpe übernimmt Befehle mit Verzögerung: nach 3, 8 und 18 s nachsehen
+            for (wait in longArrayOf(3000, 5000, 10000)) {
+                Thread.sleep(wait)
+                val s = runCatching { client.status(pump) }.getOrNull() ?: continue
+                storage.status = s
+                storage.lastRefresh = System.currentTimeMillis()
+                actual = read(s)
+                if (actual == target) {
+                    return step(entry.copy(result = ChangeLog.Result.CONFIRMED, detail = actual, checkedAt = System.currentTimeMillis()))
+                }
+            }
+            return step(entry.copy(
+                result = ChangeLog.Result.NOT_CONFIRMED,
+                detail = actual ?: "keine Antwort",
+                checkedAt = System.currentTimeMillis(),
+            ))
+        } catch (e: Exception) {
+            val msg = if (e is NeedsLoginException) "Anmeldung abgelaufen" else e.message ?: e.javaClass.simpleName
+            return step(entry.copy(result = ChangeLog.Result.ERROR, detail = msg, checkedAt = System.currentTimeMillis()))
+        }
+    }
+
+    private class Pending(val target: String, val gen: Long)
+
+    private val pending = ConcurrentHashMap<String, Pending>()
+    private val generation = AtomicLong()
+    private val scheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(4)
+
+    /** Wert, der für diese Einstellung gerade noch auf das Senden wartet (oder gesendet wird), sonst null. */
+    fun pendingTarget(key: String): String? = pending[key]?.target
+
+    /**
+     * Änderung entprellt senden: Erst wenn [DEBOUNCE_MS] lang keine weitere Eingabe für dieselbe
+     * Einstellung ([key]) kam, wird der zuletzt eingegebene Wert gesendet. So kann man z. B. Leise-Stufe
+     * 1 → 2 → 3 oder Warmwasser 55 → 50 schnell durchtippen. Bis dahin zeigt [pendingTarget] den neuen Wert.
+     * Ist der Zielwert am Ende schon eingestellt, wird nichts gesendet. [onStep] bekommt die Zwischenschritte
+     * des Änderungsprotokolls, [onDone] das Endergebnis (null = nichts zu senden). Beide laufen in einem
+     * Hintergrund-Thread.
+     */
+    fun queue(
+        key: String,
+        source: String,
+        what: String,
+        target: String,
+        read: (HeatPumpStatus) -> String?,
+        action: (ComfortCloudClient, HeatPump, HeatPumpStatus) -> Unit,
+        onStep: (ChangeLog.Entry) -> Unit = {},
+        onDone: (ChangeLog.Entry?) -> Unit = {},
+    ) {
+        val mine = Pending(target, generation.incrementAndGet())
+        pending[key] = mine
+        scheduler.schedule({
+            if (pending[key] !== mine) return@schedule // inzwischen kam eine neuere Eingabe
+            val entry = try {
+                val now = storage.status
+                if (now != null && read(now) == target) null // ist schon so eingestellt
+                else tracked(source, what, target, read, action, onStep)
+            } catch (_: Exception) {
+                null
+            } finally {
+                pending.remove(key, mine)
+            }
+            onDone(entry)
+        }, DEBOUNCE_MS, TimeUnit.MILLISECONDS)
+    }
+
     private fun installedComfortCloudVersion(): String? = runCatching {
         val pm = context.packageManager
         val info = if (Build.VERSION.SDK_INT >= 33) {
@@ -101,6 +199,9 @@ class Repository private constructor(private val context: Context) {
     }.getOrNull()
 
     companion object {
+        /** So lange muss Ruhe sein, bevor eine Änderung an die Pumpe geht. */
+        const val DEBOUNCE_MS = 2000L
+
         @Volatile
         private var instance: Repository? = null
 
