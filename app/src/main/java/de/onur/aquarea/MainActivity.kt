@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var content: LinearLayout
     private lateinit var progress: ProgressBar
+    private lateinit var pull: PullToRefreshLayout
     private var pumps: List<HeatPump> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,7 +58,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(32))
         }
-        root.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        pull = PullToRefreshLayout(this, ScrollView(this).apply { addView(content) }) { reload() }
+        root.addView(pull, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val frame = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -467,6 +469,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 progress.visibility = View.INVISIBLE
+                pull.setRefreshing(false)
                 result.onSuccess(done).onFailure { toast(it.message ?: "Fehler: ${it.javaClass.simpleName}") }
             }
         }
