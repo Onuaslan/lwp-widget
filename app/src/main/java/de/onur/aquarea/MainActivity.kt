@@ -75,7 +75,14 @@ class MainActivity : Activity() {
             insets
         }
         render()
-        if (repo.storage.isLoggedIn) reload()
+    }
+
+    /** Bei jedem Öffnen (auch Rückkehr aus dem Hintergrund) aktualisieren, außer die Daten sind jünger als 30 s. */
+    override fun onResume() {
+        super.onResume()
+        if (!repo.storage.isLoggedIn || loading) return
+        val age = System.currentTimeMillis() - (repo.storage.status?.fetchedAt ?: 0L)
+        if (age > 30_000) reload()
     }
 
     /** Kurze Start-Animation: das Logo zeichnet sich (kalt → warm) und blendet dann aus. Auf Android 12+ folgt sie dem System-Startbild. */
@@ -167,8 +174,12 @@ class MainActivity : Activity() {
     private fun renderDevice() {
         val storage = repo.storage
         val status = storage.status
-        val stand = status?.let { java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(it.fetchedAt)) }
-        content.addView(header(status?.name ?: storage.selectedPump?.name ?: "Wärmepumpe", stand?.let { "Stand $it" }))
+        val stand = when {
+            loading -> "wird aktualisiert …"
+            status != null -> "Aktualisiert ${de.onur.aquarea.car.LwpScreen.stand(status.fetchedAt)} Uhr"
+            else -> null
+        }
+        content.addView(header(status?.name ?: storage.selectedPump?.name ?: "Wärmepumpe", stand))
 
         if (pumps.size > 1) {
             val spinner = Spinner(this)
@@ -381,13 +392,16 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Aktionen
 
+    private var loading = false
+
     private fun reload() {
+        loading = true
+        render()
         background({
             if (pumps.isEmpty()) pumps = runCatching { repo.pumps() }.getOrDefault(emptyList())
             repo.refresh()
-        }) {
+        }, always = { loading = false; render() }) {
             LwpWidgetProvider.renderAll(this)
-            render()
         }
     }
 
@@ -462,7 +476,7 @@ class MainActivity : Activity() {
         content.addView(card)
     }
 
-    private fun <T> background(work: () -> T, done: (T) -> Unit) {
+    private fun <T> background(work: () -> T, always: () -> Unit = {}, done: (T) -> Unit) {
         progress.visibility = View.VISIBLE
         executor.execute {
             val result = runCatching(work)
@@ -470,6 +484,7 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 progress.visibility = View.INVISIBLE
                 pull.setRefreshing(false)
+                always()
                 result.onSuccess(done).onFailure { toast(it.message ?: "Fehler: ${it.javaClass.simpleName}") }
             }
         }
