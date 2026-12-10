@@ -75,6 +75,12 @@ class MainActivity : Activity() {
             insets
         }
         render()
+        // Hintergrund-Abruf auch ohne Widget: für Meldungen und den Urlaubsplan
+        if (repo.storage.isLoggedIn) {
+            RefreshJob.schedulePeriodic(this)
+            Watcher.ensureChannel(this)
+            if (repo.storage.notifyFaults || repo.storage.notifyLimit) askNotificationPermission()
+        }
     }
 
     /** Bei jedem Öffnen (auch Rückkehr aus dem Hintergrund) aktualisieren, außer die Daten sind jünger als 30 s. */
@@ -366,6 +372,12 @@ class MainActivity : Activity() {
             content.addView(line)
         }
 
+        renderCosts()
+        renderHoliday(status)
+        renderAnalysis()
+        renderTariffSettings()
+        renderNotifySettings()
+
         renderChangeLog()
         content.addView(pill("Aktualisieren") { reload() })
         if (!hasWidget()) {
@@ -390,6 +402,252 @@ class MainActivity : Activity() {
         })
     }
 
+    // ------------------------------------------------------------------ Kosten, Urlaub, Auswertung, Einstellungen
+
+    /** Geschätzte Kosten heute, diese Woche und diesen Monat, mit Vergleich. */
+    private fun renderCosts() {
+        val storage = repo.storage
+        val today = java.time.LocalDate.now()
+        val tariff = storage.tariff
+        val card = card()
+        card.addView(text("Kosten (Schätzung)", bold = true))
+        val todayKwh = storage.consumption(today.toString())?.total ?: 0.0
+        val week = Periods.week(storage, 0, today)
+        val month = Periods.month(storage, 0, today)
+        fun row(label: String, kwh: Double, from: java.time.LocalDate, days: Int, cmp: String?) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            line.addView(text(label), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            line.addView(text(Periods.kwh(kwh), secondary = true, small = true).apply { setPadding(0, dp(4), dp(10), dp(6)) })
+            line.addView(text("≈ " + Periods.euro(Periods.cost(storage, kwh, from, days)), bold = true, color = 0xFFD7F0C8.toInt()))
+            card.addView(line)
+            cmp?.let { card.addView(text(it, secondary = true, small = true).apply { setPadding(0, 0, 0, dp(4)) }) }
+        }
+        fun pct(p: PeriodView) = p.changePct?.let { (if (it > 0) "+$it" else "−${-it}") + " % zu ${p.compareLabel}" }
+        row("Heute", todayKwh, today, 1, null)
+        row("Diese Woche", week.total, week.firstDay, week.days, pct(week))
+        row(Periods.monthLong(java.time.YearMonth.from(today)).substringBefore(" ") + " bisher", month.total, month.firstDay, month.days, pct(month))
+        val yearKwh = Periods.yearKwhBefore(storage, today) + todayKwh
+        val ct = tariff.currentCt(yearKwh)
+        val note = buildString {
+            append(String.format(java.util.Locale.GERMANY, "Arbeitspreis jetzt %.2f ct/kWh", ct))
+            if (tariff.mode == de.onur.aquarea.api.TariffMode.AUTO) {
+                append(String.format(java.util.Locale.GERMANY, " (Wärmepumpe %s seit 1.1.)", Periods.kwh(yearKwh, 0)))
+            }
+            if (tariff.includeBaseFee) append(String.format(java.util.Locale.GERMANY, ", Pauschale %.2f € pro Tag", tariff.baseFeePerDay))
+            append(". Schätzung: Die Preisstufe hängt am Jahresverbrauch des ganzen Zählers, die Cloud kennt nur die Wärmepumpe.")
+        }
+        card.addView(text(note, secondary = true, small = true))
+        content.addView(card)
+    }
+
+    /** Urlaubsmodus mit Datum: ab dem ersten Tag an, am Rückkehrtag (00:00) wieder aus. */
+    private fun renderHoliday(status: HeatPumpStatus) {
+        val storage = repo.storage
+        val card = card()
+        card.addView(text("Urlaubsmodus planen", bold = true))
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("EE, d. MMM yyyy", java.util.Locale.GERMANY)
+        val from = storage.holidayFrom?.let { java.time.LocalDate.parse(it) }
+        val back = storage.holidayBack?.let { java.time.LocalDate.parse(it) }
+        card.addView(text(
+            when {
+                from != null && back != null && storage.holidayStarted -> "Läuft · zurück am ${back.format(fmt)}. Dann schaltet die App den Urlaubsmodus aus."
+                from != null && back != null -> "Geplant: ab ${from.format(fmt)}, zurück am ${back.format(fmt)}."
+                status.holidayTimer -> "Urlaubsmodus ist gerade an (ohne Plan)."
+                else -> "Kein Urlaub geplant. Die Pumpe senkt im Urlaubsmodus Heizung und Warmwasser ab."
+            },
+            secondary = from == null,
+        ))
+        var pickFrom = from ?: java.time.LocalDate.now()
+        var pickBack = back ?: pickFrom.plusDays(7)
+        val fromBtn = pill("Ab: ${pickFrom.format(fmt)}") {}
+        val backBtn = pill("Zurück am: ${pickBack.format(fmt)}") {}
+        fun pick(start: java.time.LocalDate, done: (java.time.LocalDate) -> Unit) {
+            android.app.DatePickerDialog(this, { _, y, m, d -> done(java.time.LocalDate.of(y, m + 1, d)) }, start.year, start.monthValue - 1, start.dayOfMonth)
+                .apply { datePicker.minDate = System.currentTimeMillis() - 1000 }
+                .show()
+        }
+        fromBtn.setOnClickListener {
+            pick(pickFrom) { d ->
+                pickFrom = d
+                if (!pickBack.isAfter(d)) pickBack = d.plusDays(1)
+                fromBtn.text = "Ab: ${d.format(fmt)}"
+                backBtn.text = "Zurück am: ${pickBack.format(fmt)}"
+            }
+        }
+        backBtn.setOnClickListener {
+            pick(pickBack) { d ->
+                if (!d.isAfter(pickFrom)) return@pick toast("Der Rückkehrtag muss nach dem ersten Urlaubstag liegen")
+                pickBack = d
+                backBtn.text = "Zurück am: ${d.format(fmt)}"
+            }
+        }
+        card.addView(fromBtn)
+        card.addView(backBtn)
+        card.addView(gradientButton(if (from != null) "Plan ändern" else "Urlaub planen") {
+            storage.holidayFrom = pickFrom.toString()
+            storage.holidayBack = pickBack.toString()
+            storage.holidayStarted = false
+            RefreshJob.schedulePeriodic(this)
+            toast("Geplant. Die App schaltet den Urlaubsmodus am ${pickFrom.dayOfMonth}.${pickFrom.monthValue}. ein und am ${pickBack.dayOfMonth}.${pickBack.monthValue}. aus.")
+            // Beginnt der Urlaub heute, gleich ausführen
+            if (!pickFrom.isAfter(java.time.LocalDate.now())) background({ Watcher.check(this); repo.refresh() }) { render() } else render()
+        }.also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(10) })
+        if (from != null) {
+            card.addView(pill("Plan löschen") {
+                val wasStarted = storage.holidayStarted
+                storage.holidayFrom = null
+                storage.holidayBack = null
+                storage.holidayStarted = false
+                if (wasStarted && status.holidayTimer) {
+                    control("holiday", "Urlaubsmodus", "aus", { onOff(it.holidayTimer) }) { c, p, _ -> c.setHolidayTimer(p, false) }
+                }
+                render()
+            })
+        }
+        card.addView(text("Die Comfort Cloud kennt nur Urlaub ein/aus. Den Plan führt diese App aus (Prüfung alle 15 Minuten, Android kann das etwas verzögern).", secondary = true, small = true))
+        content.addView(card)
+    }
+
+    /** Außentemperatur gegen Verbrauch: ab wann lohnt sich Heizen, wie viel kostet 1 °C kälter. */
+    private fun renderAnalysis() {
+        val storage = repo.storage
+        val stats = storage.dailyStats().filter { it.date >= java.time.LocalDate.now().minusDays(90).toString() }
+        val analysis = de.onur.aquarea.api.HeatingAnalysis.of(stats)
+        val card = card()
+        card.addView(text("Außentemperatur gegen Verbrauch", bold = true))
+        val img = ImageView(this).apply { adjustViewBounds = true }
+        val widthPx = resources.displayMetrics.widthPixels - dp(64)
+        val heightPx = (widthPx * 0.62f).toInt()
+        img.setImageBitmap(AnalysisChart.render(stats, analysis, widthPx, heightPx, resources.displayMetrics.density))
+        card.addView(img, LinearLayout.LayoutParams(MATCH_PARENT, heightPx))
+        val withTemp = stats.count { it.outdoorTemp != null }
+        if (analysis != null) {
+            val ct = storage.tariff.currentCt(Periods.yearKwhBefore(storage, java.time.LocalDate.now()))
+            val perDegreeEur = analysis.kwhPerDegree * ct / 100
+            card.addView(text(String.format(java.util.Locale.GERMANY,
+                "Pro 1 °C kälter braucht die Pumpe etwa %.1f kWh mehr am Tag (≈ %.2f €).", analysis.kwhPerDegree, perDegreeEur)))
+            analysis.heatingLimit?.let {
+                card.addView(text(String.format(java.util.Locale.GERMANY,
+                    "Heizgrenze ≈ %.0f °C: Darüber wird kaum noch geheizt. Darunter steigt der Verbrauch mit jedem Grad.", it)))
+            }
+            // Tabelle nach Temperaturbereich
+            val bins = stats.filter { it.outdoorTemp != null }.groupBy { floor5(it.outdoorTemp!!) }.toSortedMap()
+            for ((lo, days) in bins) {
+                val avg = days.map { it.total }.average()
+                val eur = Periods.cost(storage, avg, java.time.LocalDate.now(), 1)
+                card.addView(text(String.format(java.util.Locale.GERMANY, "%d bis %d °C: Ø %.1f kWh/Tag ≈ %.2f € (%d Tage)", lo, lo + 5, avg, eur, days.size), small = true))
+            }
+        } else {
+            card.addView(text("Für die Auswertung braucht es mindestens 3 Tage mit unterschiedlicher Außentemperatur. Bisher: $withTemp.", secondary = true))
+        }
+        card.addView(text("Basis: $withTemp Tage der letzten 90 Tage, Heizen ohne Warmwasser.", secondary = true, small = true))
+        val btn = pill("Letzte 30 Tage nachladen") {}
+        btn.setOnClickListener {
+            btn.isEnabled = false
+            background({
+                repo.backfillHistory(30) { i, n -> runOnUiThread { btn.text = "Lade Tag $i von $n …" } }
+            }) { render() }
+        }
+        card.addView(btn)
+        content.addView(card)
+    }
+
+    private fun floor5(t: Double) = (kotlin.math.floor(t / 5) * 5).toInt()
+
+    /** Strompreis mit zwei Stufen, Pauschale und Art der Berechnung. */
+    private fun renderTariffSettings() {
+        val storage = repo.storage
+        val t = storage.tariff
+        val card = card()
+        card.addView(text("Strompreis (brutto)", bold = true))
+        fun field(hint: String, value: Double): EditText = EditText(this).apply {
+            this.hint = hint
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(String.format(java.util.Locale.GERMANY, "%.2f", value).removeSuffix(",00"))
+            styleInput()
+        }
+        fun labeled(label: String, e: EditText) {
+            card.addView(text(label, secondary = true, small = true))
+            card.addView(e)
+        }
+        val p1 = field("ct/kWh", t.tier1Ct)
+        val p2 = field("ct/kWh", t.tier2Ct)
+        val th = field("kWh", t.thresholdKwh)
+        val fee = field("€", t.baseFeeYearEur)
+        labeled("Stufe 1, ct/kWh", p1)
+        labeled("Stufe 2, ct/kWh", p2)
+        labeled("Grenze zwischen den Stufen, kWh pro Jahr", th)
+        labeled("Grundpauschale, € pro Jahr", fee)
+        val modes = de.onur.aquarea.api.TariffMode.entries
+        val spinner = Spinner(this)
+        spinner.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, modes.map { it.label }) {
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                super.getView(position, convertView, parent).also { (it as? TextView)?.setTextColor(COL_TEXT) }
+        }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        spinner.setSelection(modes.indexOf(t.mode))
+        card.addView(text("Berechnung", secondary = true, small = true))
+        card.addView(spinner)
+        val feeBox = android.widget.CheckBox(this).apply {
+            text = "Pauschale anteilig pro Tag mitrechnen"
+            setTextColor(COL_TEXT)
+            isChecked = t.includeBaseFee
+        }
+        card.addView(feeBox)
+        card.addView(gradientButton("Speichern") {
+            fun num(e: EditText, fallback: Double) = e.text.toString().trim().replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 } ?: fallback
+            storage.tariff = t.copy(
+                tier1Ct = num(p1, t.tier1Ct), tier2Ct = num(p2, t.tier2Ct), thresholdKwh = num(th, t.thresholdKwh),
+                baseFeeYearEur = num(fee, t.baseFeeYearEur), mode = modes[spinner.selectedItemPosition], includeBaseFee = feeBox.isChecked,
+            )
+            toast("Strompreis gespeichert")
+            LwpWidgetProvider.renderAll(this)
+            if (storage.tariff.mode == de.onur.aquarea.api.TariffMode.AUTO) reload() else render()
+        })
+        content.addView(card)
+    }
+
+    /** Meldungen bei Störung und wenn der Tagesverbrauch über dem Grenzwert liegt. */
+    private fun renderNotifySettings() {
+        val storage = repo.storage
+        val card = card()
+        card.addView(text("Benachrichtigungen", bold = true))
+        val faults = android.widget.CheckBox(this).apply {
+            text = "Bei Störung der Wärmepumpe"; setTextColor(COL_TEXT); isChecked = storage.notifyFaults
+        }
+        val limit = android.widget.CheckBox(this).apply {
+            text = "Wenn der Tagesverbrauch über dem Grenzwert liegt"; setTextColor(COL_TEXT); isChecked = storage.notifyLimit
+        }
+        val kwh = EditText(this).apply {
+            hint = "Grenzwert kWh pro Tag"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(String.format(java.util.Locale.GERMANY, "%.0f", storage.limitKwh))
+            styleInput()
+        }
+        card.addView(faults)
+        card.addView(limit)
+        card.addView(text("Grenzwert, kWh pro Tag", secondary = true, small = true))
+        card.addView(kwh)
+        card.addView(gradientButton("Speichern") {
+            storage.notifyFaults = faults.isChecked
+            storage.notifyLimit = limit.isChecked
+            kwh.text.toString().trim().replace(',', '.').toFloatOrNull()?.takeIf { it > 0 }?.let { storage.limitKwh = it }
+            if (faults.isChecked || limit.isChecked) {
+                Watcher.ensureChannel(this)
+                RefreshJob.schedulePeriodic(this)
+                askNotificationPermission()
+            }
+            toast("Gespeichert")
+        })
+        card.addView(text("Geprüft wird bei jedem Abruf im Hintergrund (etwa alle 15 Minuten). Jede Meldung kommt nur einmal: eine Störung, bis sie weg ist, der Grenzwert einmal pro Tag.", secondary = true, small = true))
+        content.addView(card)
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+    }
+
     // ------------------------------------------------------------------ Aktionen
 
     private var loading = false
@@ -399,7 +657,9 @@ class MainActivity : Activity() {
         render()
         background({
             if (pumps.isEmpty()) pumps = runCatching { repo.pumps() }.getOrDefault(emptyList())
-            repo.refresh()
+            // Monatsdaten für Kosten, Woche und Vorjahresvergleich
+            val months = Periods.neededMonths(ViewMode.WEEK, 0) + Periods.neededMonths(ViewMode.MONTH, 0)
+            repo.refresh(listOf(0, 1), months).also { runCatching { Watcher.check(this) } }
         }, always = { loading = false; render() }) {
             LwpWidgetProvider.renderAll(this)
         }

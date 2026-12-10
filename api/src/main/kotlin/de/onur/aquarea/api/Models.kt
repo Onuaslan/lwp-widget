@@ -1,6 +1,8 @@
 package de.onur.aquarea.api
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** Tokens der Panasonic-ID (Auth0) plus die ACC-Client-ID der Comfort Cloud. */
 @Serializable
@@ -212,8 +214,24 @@ data class DayConsumption(
     /** ISO-Datum, z.B. 2026-11-24 */
     val date: String,
     val hours: List<HourConsumption>,
+    /** Wann diese Werte von der Cloud geholt wurden (epoch ms); 0 = unbekannt (alter Cache). */
+    val fetchedAt: Long = 0,
 ) {
     val total get() = hours.sumOf { it.total }
+
+    /**
+     * true, wenn die Werte erst nach Ende des Tages (plus [FINAL_GRACE_HOURS] Puffer, weil die Cloud
+     * die letzte Stunde verzögert nachliefert) geholt wurden. Nur dann ist der Tag vollständig und
+     * muss nicht mehr neu geladen werden. Ein tagsüber geladener Tag fehlt sonst ab der Abrufstunde.
+     */
+    fun isFinal(zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        val endOfDay = LocalDate.parse(date).plusDays(1).atStartOfDay(zone)
+        return fetchedAt >= endOfDay.plusHours(FINAL_GRACE_HOURS).toInstant().toEpochMilli()
+    }
+
+    companion object {
+        const val FINAL_GRACE_HOURS = 2L
+    }
 }
 
 open class ComfortCloudException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -222,3 +240,130 @@ open class ComfortCloudException(message: String, cause: Throwable? = null) : Ex
 class NeedsLoginException(message: String, cause: Throwable? = null) : ComfortCloudException(message, cause)
 
 class ApiException(val code: String?, message: String) : ComfortCloudException(message)
+
+/** Verbrauch eines Tages (Monatsansicht) oder eines Monats (Jahresansicht) in kWh. */
+@Serializable
+data class PeriodItem(
+    /** Tag im Monat (1–31) bzw. Monat im Jahr (1–12). */
+    val index: Int,
+    val heat: Double = 0.0,
+    val cool: Double = 0.0,
+    val hotWater: Double = 0.0,
+    /** Mittlere Außentemperatur, falls die Cloud sie liefert. */
+    val outdoorTemp: Double? = null,
+) {
+    val total get() = heat + cool + hotWater
+}
+
+/**
+ * Tageswerte eines Monats (Comfort Cloud `dataMode` 1) oder Monatswerte eines Jahres (`dataMode` 2).
+ * [key] ist „2026-12“ (Monat) bzw. „2026“ (Jahr).
+ */
+@Serializable
+data class PeriodConsumption(
+    val key: String,
+    val items: List<PeriodItem>,
+    val fetchedAt: Long = 0,
+) {
+    val total get() = items.sumOf { it.total }
+    fun item(index: Int) = items.firstOrNull { it.index == index }
+
+    /** Vollständig, wenn nach Ende des Zeitraums (+2 h) geladen. */
+    fun isFinal(zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        val end = if (key.length == 4) LocalDate.of(key.toInt() + 1, 1, 1)
+        else LocalDate.parse("$key-01").plusMonths(1)
+        return fetchedAt >= end.atStartOfDay(zone).plusHours(DayConsumption.FINAL_GRACE_HOURS).toInstant().toEpochMilli()
+    }
+}
+
+/** Wie der Arbeitspreis gewählt wird. */
+@Serializable
+enum class TariffMode(val label: String) {
+    TIER1("Immer Preis Stufe 1"),
+    TIER2("Immer Preis Stufe 2"),
+    AUTO("Automatisch nach Jahresverbrauch"),
+}
+
+/**
+ * Stromtarif mit zwei Verbrauchsstufen (z. B. Kelag Energiezukunft: 15,00 ct bis 3 500 kWh im Jahr,
+ * 11,40 ct darüber). Alle Preise brutto. Die Kosten sind immer eine Schätzung: Die Stufe hängt am
+ * Jahresverbrauch des ganzen Zählers, die Cloud kennt nur die Wärmepumpe.
+ */
+@Serializable
+data class Tariff(
+    val tier1Ct: Double = 15.00,
+    val tier2Ct: Double = 11.40,
+    val thresholdKwh: Double = 3500.0,
+    val baseFeeYearEur: Double = 64.80,
+    val mode: TariffMode = TariffMode.AUTO,
+    /** Grundpauschale anteilig pro Tag zu den Kosten rechnen. */
+    val includeBaseFee: Boolean = true,
+) {
+    /** Anteil der Grundpauschale pro Tag (Jahrespauschale / 365). */
+    val baseFeePerDay: Double get() = if (includeBaseFee) baseFeeYearEur / 365.0 else 0.0
+
+    /** Arbeitspreis für [kwh] plus Grundpauschale für [days] Tage. */
+    fun costWithFee(kwh: Double, days: Int, kwhBeforeInYear: Double = 0.0) = cost(kwh, kwhBeforeInYear) + days * baseFeePerDay
+
+    /**
+     * Kosten in Euro für [kwh]. Bei [TariffMode.AUTO] kostet der Teil bis zur Schwelle (gezählt ab
+     * [kwhBeforeInYear], dem Verbrauch des Jahres vor diesem Zeitraum) den Preis der Stufe 1, der Rest Stufe 2.
+     */
+    fun cost(kwh: Double, kwhBeforeInYear: Double = 0.0): Double = when (mode) {
+        TariffMode.TIER1 -> kwh * tier1Ct / 100
+        TariffMode.TIER2 -> kwh * tier2Ct / 100
+        TariffMode.AUTO -> {
+            val inTier1 = (thresholdKwh - kwhBeforeInYear).coerceIn(0.0, kwh)
+            (inTier1 * tier1Ct + (kwh - inTier1) * tier2Ct) / 100
+        }
+    }
+
+    /** Preis, der gerade gilt (für die Anzeige „ct/kWh“). */
+    fun currentCt(kwhInYear: Double = 0.0) = when (mode) {
+        TariffMode.TIER1 -> tier1Ct
+        TariffMode.TIER2 -> tier2Ct
+        TariffMode.AUTO -> if (kwhInYear < thresholdKwh) tier1Ct else tier2Ct
+    }
+}
+
+/** Ein Tag für die Auswertung Außentemperatur gegen Verbrauch. */
+@Serializable
+data class DailyStat(
+    val date: String,
+    val heat: Double,
+    val cool: Double,
+    val hotWater: Double,
+    val outdoorTemp: Double?,
+) {
+    val total get() = heat + cool + hotWater
+}
+
+/** Ergebnis der Auswertung: lineare Näherung Heizen-kWh pro Tag über der Außentemperatur. */
+data class HeatingAnalysis(
+    val days: Int,
+    /** kWh pro Tag mehr je 1 °C kälter (positiv). */
+    val kwhPerDegree: Double,
+    /** Außentemperatur, ab der rechnerisch nicht mehr geheizt wird (Heizgrenze). */
+    val heatingLimit: Double?,
+    val slope: Double,
+    val intercept: Double,
+) {
+    fun heatAt(temp: Double) = (intercept + slope * temp).coerceAtLeast(0.0)
+
+    companion object {
+        /** Kleinste Quadrate über Tage mit Außentemperatur; null, wenn zu wenig oder zu gleiche Daten. */
+        fun of(stats: List<DailyStat>): HeatingAnalysis? {
+            val pts = stats.mapNotNull { s -> s.outdoorTemp?.let { it to s.heat } }
+            if (pts.size < 3) return null
+            val n = pts.size.toDouble()
+            val mx = pts.sumOf { it.first } / n
+            val my = pts.sumOf { it.second } / n
+            val sxx = pts.sumOf { (it.first - mx) * (it.first - mx) }
+            if (sxx < 1.0) return null
+            val slope = pts.sumOf { (it.first - mx) * (it.second - my) } / sxx
+            val intercept = my - slope * mx
+            val limit = if (slope < 0) -intercept / slope else null
+            return HeatingAnalysis(pts.size, -slope, limit, slope, intercept)
+        }
+    }
+}

@@ -141,7 +141,11 @@ object ChartRenderer {
         }
 
         // Stunden-Beschriftung 0, 2, … 22 – bei wenig Platz nur 0, 4, … 20
-        val labelStep = if (slot * 2 >= axis.measureText("22") + dp(6f)) 2 else 4
+        val labelStep = when {
+            slot * 2 >= axis.measureText("22") + dp(6f) -> 2
+            slot * 4 >= axis.measureText("22") + dp(6f) -> 4
+            else -> 6
+        }
         for (hour in 0..22 step labelStep) {
             val cx = left + slot * hour + slot / 2f
             c.drawText(hour.toString(), cx, h - dp(5f), axis)
@@ -167,5 +171,86 @@ object ChartRenderer {
             if (steps <= 4) return (maxOf(steps, 2.0) * step) to step
         }
         return ceil(maxValue / 100) * 100 to 100.0
+    }
+
+    /**
+     * Wochen- oder Monatsansicht: ein gestapelter Balken pro Tag, dahinter gestrichelt der Wert der
+     * Vergleichsperiode (Vorwoche bzw. Vorjahr). Der heutige Tag ist umrandet.
+     */
+    fun renderBars(bars: List<Bar>, widthPx: Int, heightPx: Int, density: Float): Bitmap {
+        val w = max(widthPx, 100)
+        val h = max(heightPx, 60)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        fun dp(v: Float) = v * density
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_SMALL_TEXT; textSize = dp(10f) }
+        val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_AXIS_TEXT; textSize = dp(11f); textAlign = Paint.Align.CENTER }
+        val grid = Paint().apply { color = COLOR_GRID; strokeWidth = max(1f, dp(0.8f)) }
+        val left = dp(26f)
+        val right = w - dp(4f)
+        val top = dp(16f)
+        val bottom = h - dp(20f)
+        c.drawText("kWh", left, top - dp(5f), small)
+
+        val maxValue = bars.maxOfOrNull { max(it.total, it.ghost ?: 0.0) } ?: 0.0
+        val (yMax, step) = scale(maxValue)
+        val stepPx = (step / yMax * (bottom - top)).toFloat()
+        val labelEvery = if (stepPx >= dp(12f)) 1 else ceil(dp(12f) / stepPx).toInt()
+        var v = 0.0
+        var index = 0
+        small.textAlign = Paint.Align.RIGHT
+        while (v <= yMax + 1e-9) {
+            val y = (bottom - (v / yMax) * (bottom - top)).toFloat()
+            c.drawLine(left, y, right, y, grid)
+            val label = if (step < 1) String.format(java.util.Locale.US, "%.1f", v).removeSuffix(".0") else v.toInt().toString()
+            if (index++ % labelEvery == 0) c.drawText(label, left - dp(5f), y + dp(3.5f), small)
+            v += step
+        }
+
+        val n = max(bars.size, 1)
+        val slot = (right - left) / n
+        val barW = min(slot * 0.66f, dp(26f))
+        val radius = min(barW / 2f, dp(5f))
+        fun y(value: Double) = (bottom - (value / yMax) * (bottom - top)).toFloat()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val ghostFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x12FFFFFF }
+        val ghostLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x80FFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = max(1f, dp(0.9f))
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(2.5f), dp(2f)), 0f)
+        }
+        val todayLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x59FFFFFF; style = Paint.Style.STROKE; strokeWidth = max(1f, dp(1f)) }
+        bars.forEachIndexed { i, b ->
+            val cx = left + slot * i + slot / 2f
+            b.ghost?.takeIf { it > 0 }?.let { g ->
+                val r = RectF(cx - barW / 2 - dp(0.5f), y(g), cx + barW / 2 + dp(0.5f), bottom)
+                c.drawRoundRect(r, radius, radius, ghostFill)
+                c.drawRoundRect(r, radius, radius, ghostLine)
+            }
+            if (b.total > 0) {
+                val bar = RectF(cx - barW / 2, y(b.total), cx + barW / 2, bottom)
+                val clip = Path().apply {
+                    addRoundRect(bar, floatArrayOf(radius, radius, radius, radius, dp(1.5f), dp(1.5f), dp(1.5f), dp(1.5f)), Path.Direction.CW)
+                }
+                c.save()
+                c.clipPath(clip)
+                var yy = bottom
+                for ((value, color) in listOf(b.hotWater to COLOR_HOT_WATER, b.heat to COLOR_HEAT, b.cool to COLOR_COOL)) {
+                    if (value <= 0) continue
+                    val segH = (value / yMax * (bottom - top)).toFloat()
+                    paint.color = color
+                    c.drawRect(bar.left, yy - segH, bar.right, yy, paint)
+                    yy -= segH
+                }
+                c.restore()
+            }
+            if (b.highlight) {
+                c.drawRoundRect(RectF(cx - barW / 2 - dp(2.5f), top - dp(3f), cx + barW / 2 + dp(2.5f), bottom + dp(2f)), dp(4f), dp(4f), todayLine)
+            }
+            b.label?.let { c.drawText(it, cx, h - dp(5f), axis) }
+        }
+        if (bars.all { it.total <= 0 && (it.ghost ?: 0.0) <= 0 }) {
+            c.drawText("Noch keine Verbrauchsdaten", (left + right) / 2, (top + bottom) / 2, axis)
+        }
+        return bmp
     }
 }
