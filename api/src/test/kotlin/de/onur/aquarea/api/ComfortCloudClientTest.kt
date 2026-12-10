@@ -151,6 +151,72 @@ class ComfortCloudClientTest {
     }
 
     @Test
+    fun `parses month and year consumption`() {
+        val c = client()
+        val month = c.parsePeriod("2026-12", Json.parseToJsonElement(
+            """{"historyDataList":[
+              {"dataTime":"20261201","heatConsumption":20.5,"coolConsumption":null,"tankConsumption":2.1,"outdoorTemp":1},
+              {"dataTime":"20261202","heatConsumption":18,"coolConsumption":0,"tankConsumption":2},
+              {"dataTime":"20261203","heatConsumption":-255,"coolConsumption":-255,"tankConsumption":-255}]}"""
+        ).jsonObject, month = true)
+        assertEquals(listOf(1, 2, 3), month.items.map { it.index })
+        assertEquals(22.6, month.item(1)!!.total, 1e-9)
+        assertEquals(1.0, month.item(1)!!.outdoorTemp)
+        assertEquals(42.6, month.total, 1e-9)
+        val year = c.parsePeriod("2026", Json.parseToJsonElement(
+            """{"historyDataList":[{"dataTime":"202601","heatConsumption":600},{"dataTime":"202612","heatConsumption":300}]}"""
+        ).jsonObject, month = false)
+        assertEquals(listOf(1, 12), year.items.map { it.index })
+        val vienna = java.time.ZoneId.of("Europe/Vienna")
+        val jan1 = java.time.ZonedDateTime.of(2027, 1, 1, 3, 0, 0, 0, vienna).toInstant().toEpochMilli()
+        assertTrue(month.copy(fetchedAt = jan1).isFinal(vienna))
+        assertFalse(month.copy(fetchedAt = jan1 - 86_400_000L * 5).isFinal(vienna))
+        assertTrue(year.copy(fetchedAt = jan1).isFinal(vienna))
+    }
+
+    @Test
+    fun `tariff costs with tiers`() {
+        val t = Tariff()
+        assertEquals(3.075, t.cost(20.5), 1e-9)
+        assertEquals(2.337, t.copy(mode = TariffMode.TIER2).cost(20.5), 1e-9)
+        val auto = t.copy(mode = TariffMode.AUTO)
+        // 10 kWh, davon 4 noch in Stufe 1 (3 496 kWh schon verbraucht)
+        assertEquals((4 * 15.0 + 6 * 11.4) / 100, auto.cost(10.0, 3496.0), 1e-9)
+        assertEquals(1.5, auto.cost(10.0, 0.0), 1e-9)
+        assertEquals(11.4, auto.currentCt(4000.0))
+        // Pauschale 64,80 € im Jahr: pro Tag 0,1775 €
+        assertEquals(3.075 + 64.8 / 365, t.costWithFee(20.5, 1), 1e-9)
+        assertEquals(64.8 / 365 * 7, t.costWithFee(0.0, 7), 1e-9)
+        assertEquals(3.075, t.copy(includeBaseFee = false).costWithFee(20.5, 1), 1e-9)
+    }
+
+    @Test
+    fun `heating analysis finds the heating limit`() {
+        // 2 kWh mehr je 1 °C kälter, Heizgrenze 15 °C
+        val stats = listOf(-5.0, 0.0, 5.0, 10.0).mapIndexed { i, t -> DailyStat("2026-12-0${i + 1}", 30 - 2 * t, 0.0, 2.0, t) }
+        val a = HeatingAnalysis.of(stats)!!
+        assertEquals(2.0, a.kwhPerDegree, 1e-9)
+        assertEquals(15.0, a.heatingLimit!!, 1e-9)
+        assertNull(HeatingAnalysis.of(stats.take(2)))
+    }
+
+    @Test
+    fun `a day fetched before its end is not final and gets reloaded`() {
+        val vienna = java.time.ZoneId.of("Europe/Vienna")
+        fun at(y: Int, m: Int, d: Int, h: Int) =
+            java.time.ZonedDateTime.of(y, m, d, h, 0, 0, 0, vienna).toInstant().toEpochMilli()
+        val day = DayConsumption("2026-12-09", (0..23).map { HourConsumption(it) })
+        // alter Cache ohne Abrufzeit
+        assertEquals(false, day.isFinal(vienna))
+        // am selben Tag um 16 Uhr geladen (Fall aus dem Screenshot: Balken nur bis 15 Uhr)
+        assertEquals(false, day.copy(fetchedAt = at(2026, 12, 9, 16)).isFinal(vienna))
+        // kurz nach Mitternacht: letzte Stunde evtl. noch nicht in der Cloud
+        assertEquals(false, day.copy(fetchedAt = at(2026, 12, 10, 1)).isFinal(vienna))
+        assertEquals(true, day.copy(fetchedAt = at(2026, 12, 10, 2)).isFinal(vienna))
+        assertEquals(true, day.copy(fetchedAt = at(2026, 12, 10, 7)).isFinal(vienna))
+    }
+
+    @Test
     fun `operation cycles like the control panel and is sent as one command`() {
         val c = client()
         val s = c.parseStatus(HeatPump("HP1", "LWP"), Json.parseToJsonElement(STATUS_JSON).jsonObject)

@@ -24,6 +24,7 @@ import androidx.car.app.model.Template
 import androidx.car.app.model.Toggle
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import de.onur.aquarea.BuildConfig
 import de.onur.aquarea.ChangeLog
 import de.onur.aquarea.LwpWidgetProvider
@@ -103,7 +104,11 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
     protected fun tinted(res: Int, color: Int): CarIcon = CarIcon.Builder(IconCompat.createWithResource(carContext, res))
         .setTint(CarColor.createCustom(color, color)).build()
 
-    /** Text in einer der Standardfarben des Autos (andere Farben darf das Auto nicht überall darstellen). */
+    /**
+     * Text in einer der Standardfarben des Autos (andere Farben darf das Auto nicht überall darstellen).
+     * Nur für Row.addText, nie für Titel: Titel erlauben keine Farbe, die Car App Library wirft dann
+     * eine IllegalArgumentException und das Auto meldet „Unerwarteter Fehler“.
+     */
     protected fun colored(text: String, color: CarColor): CharSequence = SpannableString(text).apply {
         setSpan(ForegroundCarColorSpan.create(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
@@ -133,6 +138,12 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
         private val io = Executors.newSingleThreadExecutor()
         fun t(v: Int?) = v?.let { "$it °C" } ?: "–"
         fun onOff(v: Boolean) = if (v) "ein" else "aus"
+        /** Uhrzeit der letzten Aktualisierung; ältere Daten mit Datum, damit man es sofort sieht. */
+        fun stand(time: Long): String {
+            val d = java.util.Date(time)
+            val sameDay = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.GERMANY).let { it.format(d) == it.format(java.util.Date()) }
+            return java.text.SimpleDateFormat(if (sameDay) "HH:mm" else "dd.MM. HH:mm", java.util.Locale.GERMANY).format(d)
+        }
         fun kwh(v: Double) = "%.1f kWh".format(v).replace('.', ',')
     }
 }
@@ -141,6 +152,17 @@ abstract class LwpScreen(carContext: CarContext) : Screen(carContext) {
 class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
     private var loading = false
     private var loadedOnce = false
+
+    init {
+        // Bei jedem Öffnen der Startseite (auch Rückkehr aus einer Unterseite) frisch laden,
+        // außer die Daten sind jünger als 30 s
+        lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && repo.storage.isLoggedIn) {
+                val age = System.currentTimeMillis() - (status?.fetchedAt ?: 0L)
+                if (age > 30_000) reload()
+            }
+        })
+    }
 
     private fun reload(fromTemplate: Boolean = false) {
         if (loading) return
@@ -168,7 +190,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
             .addAction(Action.Builder().setTitle(if (loading) "Lädt …" else "Aktualisieren").setOnClickListener { reload() }.build())
             .build()
         val builder = GridTemplate.Builder()
-            .setTitle(s?.let { "${it.name} · Außen ${t(it.outdoorTemperature)}" } ?: "Wärmepumpe")
+            .setTitle(s?.let { "${it.name} · Außen ${t(it.outdoorTemperature)} · ${if (loading) "lädt …" else "Stand ${stand(it.fetchedAt)}"}" } ?: "Wärmepumpe")
             .setHeaderAction(Action.APP_ICON)
             .setActionStrip(refresh)
 
@@ -241,7 +263,7 @@ class HomeScreen(carContext: CarContext) : LwpScreen(carContext) {
 class StatusScreen(carContext: CarContext) : LwpScreen(carContext) {
     override fun onGetTemplate(): Template {
         val s = status ?: return PaneTemplate.Builder(Pane.Builder().setLoading(true).build()).setTitle("Status").build()
-        val stand = java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(s.fetchedAt))
+        val stand = stand(s.fetchedAt)
         val pane = Pane.Builder()
             .addRow(row("Gerade: ${s.activity.label}", if (s.on) "Anlage ein" else "Anlage aus")
                 .setImage(tinted(R.drawable.ic_ui_flame, 0xFFFF6B3D.toInt())).build())
@@ -353,9 +375,9 @@ class TemperatureScreen(carContext: CarContext, private val target: Target) : Lw
         if (r.offset) {
             // Bei der Heizkurve ist der Wert keine Temperatur, sondern eine Verschiebung der Kurve
             pane.addRow(Row.Builder()
-                .setTitle(colored("Heizkurve: Verschiebung ${shown?.let(::sign) ?: "–"}", accent))
+                .setTitle("Heizkurve: Verschiebung")
+                .addText(colored("${shown?.let(::sign) ?: "–"}  (Plus = wärmer, Minus = kälter)", accent))
                 .addText(if (waiting) "wird in 2 Sekunden gesendet …" else "Einstellbar von ${sign(r.min)} bis ${sign(r.max)}")
-                .addText("Plus = wärmer, Minus = kälter")
                 .setImage(icon).build())
             pane.addRow(Row.Builder()
                 .setTitle("Vorlauf aktuell ${t(r.now)}")
@@ -363,7 +385,8 @@ class TemperatureScreen(carContext: CarContext, private val target: Target) : Lw
                 .setImage(tinted(R.drawable.ic_ui_flow, 0xFFFFB36B.toInt())).build())
         } else {
             pane.addRow(Row.Builder()
-                .setTitle(colored("${r.name} Soll ${t(shown)}", accent))
+                .setTitle("${r.name} Soll")
+                .addText(colored(t(shown), accent))
                 .addText(if (waiting) "wird in 2 Sekunden gesendet …" else "Einstellbar von ${r.min} bis ${r.max} °C")
                 .setImage(icon).build())
             pane.addRow(Row.Builder()
