@@ -51,10 +51,11 @@ class Repository private constructor(private val context: Context) {
         ?: throw IllegalStateException("Keine Wärmepumpe im Konto gefunden")
 
     /**
-     * Lädt Live-Status und den Stundenverbrauch für [days] (heute = 0) und legt beides im Cache ab.
+     * Lädt Live-Status und den Stundenverbrauch für [days] (heute = 0, gestern = 1) und legt beides im Cache ab.
+     * Gestern wird nur so lange neu geladen, bis die Werte vollständig sind (siehe [DayConsumption.isFinal]).
      * Fehler werden gespeichert, damit das Widget sie anzeigen kann.
      */
-    fun refresh(days: Collection<Int> = listOf(0)): HeatPumpStatus? {
+    fun refresh(days: Collection<Int> = listOf(0, 1)): HeatPumpStatus? {
         if (!storage.isLoggedIn) {
             storage.lastError = "Bitte in der App anmelden"
             return null
@@ -65,8 +66,10 @@ class Repository private constructor(private val context: Context) {
             storage.status = status
             for (offset in days.toSortedSet()) {
                 val date = LocalDate.now().minusDays(offset.toLong())
-                // vergangene Tage nur einmal laden, heute immer
-                if (offset == 0 || storage.consumption(date.toString()) == null) {
+                // Heute immer laden. Vergangene Tage so lange neu laden, bis sie nach Tagesende
+                // geholt wurden: Ein tagsüber (z. B. um 16 Uhr) gespeicherter Tag hätte sonst für
+                // immer nur die Stunden bis zum Abrufzeitpunkt (Comfort Cloud zeigt alle 24).
+                if (offset == 0 || storage.consumption(date.toString())?.isFinal() != true) {
                     runCatching { client.dayConsumption(pump, date) }.getOrNull()?.let(storage::saveConsumption)
                 }
             }

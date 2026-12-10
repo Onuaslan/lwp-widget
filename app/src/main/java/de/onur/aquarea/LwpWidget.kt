@@ -126,8 +126,8 @@ class LwpWidgetProvider : AppWidgetProvider() {
                 val offset = (storage.dayOffset(id) + delta).coerceIn(0, MAX_DAYS_BACK)
                 storage.setDayOffset(id, offset)
                 WidgetRenderer.render(context, manager, id)
-                // fehlende Tage nachladen
-                if (storage.consumption(LocalDate.now().minusDays(offset.toLong()).toString()) == null) {
+                // fehlende oder unvollständige (tagsüber geladene) Tage nachladen
+                if (storage.consumption(LocalDate.now().minusDays(offset.toLong()).toString())?.isFinal() != true) {
                     refreshDirect(context)
                 }
             }
@@ -489,7 +489,7 @@ object Refresher {
 
     fun run(context: Context, afterCommand: Boolean = false) {
         val storage = Storage(context)
-        val offsets = LwpWidgetProvider.widgetIds(context).map { storage.dayOffset(it) }.toSet() + 0
+        val offsets = LwpWidgetProvider.widgetIds(context).map { storage.dayOffset(it) }.toSet() + 0 + 1
         val ok = Repository.get(context).refresh(offsets) != null
         // Ein Umschaltbefehl gilt als erledigt, sobald frische Daten da sind (oder nach 60 s)
         if (ok || afterCommand) {

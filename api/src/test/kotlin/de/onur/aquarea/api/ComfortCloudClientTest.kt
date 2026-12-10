@@ -151,6 +151,22 @@ class ComfortCloudClientTest {
     }
 
     @Test
+    fun `a day fetched before its end is not final and gets reloaded`() {
+        val vienna = java.time.ZoneId.of("Europe/Vienna")
+        fun at(y: Int, m: Int, d: Int, h: Int) =
+            java.time.ZonedDateTime.of(y, m, d, h, 0, 0, 0, vienna).toInstant().toEpochMilli()
+        val day = DayConsumption("2026-12-09", (0..23).map { HourConsumption(it) })
+        // alter Cache ohne Abrufzeit
+        assertEquals(false, day.isFinal(vienna))
+        // am selben Tag um 16 Uhr geladen (Fall aus dem Screenshot: Balken nur bis 15 Uhr)
+        assertEquals(false, day.copy(fetchedAt = at(2026, 12, 9, 16)).isFinal(vienna))
+        // kurz nach Mitternacht: letzte Stunde evtl. noch nicht in der Cloud
+        assertEquals(false, day.copy(fetchedAt = at(2026, 12, 10, 1)).isFinal(vienna))
+        assertEquals(true, day.copy(fetchedAt = at(2026, 12, 10, 2)).isFinal(vienna))
+        assertEquals(true, day.copy(fetchedAt = at(2026, 12, 10, 7)).isFinal(vienna))
+    }
+
+    @Test
     fun `operation cycles like the control panel and is sent as one command`() {
         val c = client()
         val s = c.parseStatus(HeatPump("HP1", "LWP"), Json.parseToJsonElement(STATUS_JSON).jsonObject)

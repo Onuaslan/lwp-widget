@@ -1,6 +1,8 @@
 package de.onur.aquarea.api
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** Tokens der Panasonic-ID (Auth0) plus die ACC-Client-ID der Comfort Cloud. */
 @Serializable
@@ -212,8 +214,24 @@ data class DayConsumption(
     /** ISO-Datum, z.B. 2026-11-24 */
     val date: String,
     val hours: List<HourConsumption>,
+    /** Wann diese Werte von der Cloud geholt wurden (epoch ms); 0 = unbekannt (alter Cache). */
+    val fetchedAt: Long = 0,
 ) {
     val total get() = hours.sumOf { it.total }
+
+    /**
+     * true, wenn die Werte erst nach Ende des Tages (plus [FINAL_GRACE_HOURS] Puffer, weil die Cloud
+     * die letzte Stunde verzögert nachliefert) geholt wurden. Nur dann ist der Tag vollständig und
+     * muss nicht mehr neu geladen werden. Ein tagsüber geladener Tag fehlt sonst ab der Abrufstunde.
+     */
+    fun isFinal(zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        val endOfDay = LocalDate.parse(date).plusDays(1).atStartOfDay(zone)
+        return fetchedAt >= endOfDay.plusHours(FINAL_GRACE_HOURS).toInstant().toEpochMilli()
+    }
+
+    companion object {
+        const val FINAL_GRACE_HOURS = 2L
+    }
 }
 
 open class ComfortCloudException(message: String, cause: Throwable? = null) : Exception(message, cause)

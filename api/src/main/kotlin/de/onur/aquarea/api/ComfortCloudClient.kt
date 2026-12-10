@@ -303,6 +303,7 @@ class ComfortCloudClient(
         pump: HeatPump,
         date: LocalDate = LocalDate.now(),
         zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis(),
     ): DayConsumption {
         val offset = zone.rules.getOffset(date.atStartOfDay()).totalSeconds
         val tz = "%s%02d:%02d".format(if (offset < 0) "-" else "+", abs(offset) / 3600, (abs(offset) % 3600) / 60)
@@ -312,7 +313,7 @@ class ComfortCloudClient(
             put("date", date.format(DateTimeFormatter.BASIC_ISO_DATE))
             put("osTimezone", tz)
         })
-        return parseDayConsumption(date, json.jsonObject)
+        return parseDayConsumption(date, json.jsonObject).copy(fetchedAt = nowMillis)
     }
 
     internal fun parseDayConsumption(date: LocalDate, response: JsonObject): DayConsumption {
