@@ -337,18 +337,30 @@ object WidgetRenderer {
         val today = LocalDate.now()
         val faults = status?.faults.orEmpty()
 
-        // --- Live-Werte, Abtauen und Störung
-        // Kompakt: „3°“ statt „3 °C“, damit alles in eine Zeile passt
-        val unit = if (layout == Layout.COMPACT) "°" else " °C"
+        // --- Oben Außen, Vorlauf, WW. Darunter das Statusfeld: groß, was die Pumpe tut, plus Zusatzzeilen
+        // (Kompakt „3°“, Querformat „3°C“, Hochformat „3 °C“, damit alles in die Zeile passt)
+        val unit = when (layout) {
+            Layout.COMPACT -> "°"
+            Layout.SPLIT -> "°C"
+            Layout.PORTRAIT -> " °C"
+        }
         views.setTextViewText(R.id.outdoor, status?.outdoorTemperature?.let { "$it$unit" } ?: "–")
         views.setTextViewText(R.id.flow, status?.flowTemperature?.let { "$it$unit" } ?: "–")
         views.setTextViewText(R.id.tank_temp, status?.tank?.temperatureNow?.let { "$it$unit" } ?: "–")
         val activity = status?.activity
+        val tankNow = status?.tank
         val activityText = when {
-            faults.isNotEmpty() -> if (layout == Layout.COMPACT) "Störung" else "⚠ Störung"
-            activity == Activity.HOT_WATER -> "WW"
+            faults.isNotEmpty() -> "Störung"
+            activity == Activity.HOT_WATER && layout == Layout.COMPACT -> "WW"
             else -> activity?.label ?: "–"
         }
+        // Lange Wörter („Warmwasser“) etwas kleiner, damit sie ganz hineinpassen
+        val bigSp = when (layout) {
+            Layout.PORTRAIT -> 20f
+            Layout.SPLIT -> 17f
+            Layout.COMPACT -> 13f
+        }
+        views.setTextViewTextSize(R.id.activity, android.util.TypedValue.COMPLEX_UNIT_SP, if (activityText.length > 7 && layout != Layout.COMPACT) bigSp * 0.78f else bigSp)
         views.setTextViewText(R.id.activity, activityText)
         views.setTextColor(R.id.activity, context.getColor(if (faults.isNotEmpty()) R.color.fault_text else R.color.text_primary))
         views.setImageViewResource(
@@ -362,13 +374,39 @@ object WidgetRenderer {
                 else -> R.drawable.dot_idle
             }
         )
-        views.setInt(R.id.live_box, "setBackgroundResource", if (faults.isNotEmpty()) R.drawable.live_bg_fault else R.drawable.live_bg)
-        if (faults.isNotEmpty()) {
-            val codes = faults.joinToString(", ")
-            views.setTextViewText(R.id.fault_line, if (layout == Layout.COMPACT) "⚠ $codes" else "⚠ Fehler $codes · Tippen öffnet Comfort Cloud")
-            views.setViewVisibility(R.id.fault_line, View.VISIBLE)
+        views.setInt(R.id.status_box, "setBackgroundResource", if (faults.isNotEmpty()) R.drawable.fault_bg else R.drawable.card_bg)
+        // Zeile 1: was gerade passiert. Zeile 2: Warmwasser. Zeile 3: aktive Extras.
+        val detail = when {
+            faults.isNotEmpty() -> "Fehler " + faults.joinToString(", ")
+            status == null -> ""
+            activity == Activity.DEFROST -> "Außengerät enteisen"
+            activity == Activity.HOT_WATER -> "Speicher wird geheizt"
+            activity == Activity.HEATING -> "Raumheizung läuft"
+            activity == Activity.COOLING -> "Räume werden gekühlt"
+            activity == Activity.OFF -> "Wärmepumpe ist aus"
+            else -> "Wartet, nichts zu tun"
+        }
+        val second = when {
+            faults.isNotEmpty() -> "Tippen: Comfort Cloud"
+            activity == Activity.DEFROST -> "Heizen pausiert kurz"
+            activity == Activity.HOT_WATER -> tankNow?.let { t -> "Ist ${t.temperatureNow ?: "–"} °C → Soll ${t.heatSet ?: "–"} °C" } ?: ""
+            else -> tankNow?.let { t -> t.heatSet?.let { "WW Soll $it °C" + if (t.on) "" else " (aus)" } } ?: ""
+        }
+        val extras = status?.let { st ->
+            listOfNotNull(
+                st.quietMode.takeIf { it > 0 }?.let { "Leise $it" },
+                st.powerful.takeIf { it > 0 }?.let { "Powerful" },
+                "Notbetrieb WW".takeIf { st.forceHotWater },
+                "Heizstab".takeIf { st.forceHeater },
+                "Urlaub".takeIf { st.holidayTimer },
+            ).joinToString(" · ")
+        }.orEmpty()
+        views.setTextViewText(R.id.status_detail, detail)
+        if (layout == Layout.COMPACT) {
+            views.setViewVisibility(R.id.status_extra, View.GONE)
         } else {
-            views.setViewVisibility(R.id.fault_line, View.GONE)
+            views.setTextViewText(R.id.status_extra, listOf(second, extras).filter { it.isNotEmpty() }.joinToString("\n"))
+            views.setViewVisibility(R.id.status_extra, if (second.isEmpty() && extras.isEmpty()) View.GONE else View.VISIBLE)
         }
 
         // --- Betriebsart-Knöpfe: der aktive (bzw. gerade gewählte) ist umrandet, die anderen blass.
@@ -401,37 +439,6 @@ object WidgetRenderer {
             views.setOnClickPendingIntent(R.id.force_toggle, broadcast(context, id, LwpWidgetProvider.ACTION_TOGGLE_FORCE))
         }
 
-        // --- Warmwasser-Soll mit − / + (gesendet wird erst 2 s nach dem letzten Tippen)
-        val tank = status?.tank
-        val tankMin = tank?.heatMin ?: 40
-        val tankMax = tank?.heatMax ?: 65
-        if (tank == null) {
-            views.setViewVisibility(R.id.ww_box, View.GONE)
-        } else {
-            views.setViewVisibility(R.id.ww_box, View.VISIBLE)
-            val tankPending = storage.tankPendingUntil > System.currentTimeMillis()
-            val tankSending = tankPending && storage.tankSentSeq == storage.tankSeq
-            val set = if (tankPending) storage.tankPendingTarget else tank.heatSet
-            views.setTextViewText(R.id.tank_set, (set?.let { "$it$unit" } ?: "–") + if (tankPending && layout == Layout.PORTRAIT) " …" else "")
-            views.setTextColor(R.id.tank_set, context.getColor(if (tankPending) R.color.pending else R.color.text_primary))
-            views.setTextViewText(R.id.tank_ist, tank.temperatureNow?.let { "Ist $it °C" } ?: "")
-            views.setTextViewText(
-                R.id.tank_hint,
-                when {
-                    tankSending -> "wird gesendet …"
-                    tankPending -> "sendet in 2 s …"
-                    else -> "einstellbar $tankMin–$tankMax °C"
-                },
-            )
-            views.setTextColor(R.id.tank_hint, context.getColor(if (tankPending) R.color.pending else R.color.text_secondary))
-            val canMinus = set != null && set > tankMin
-            val canPlus = set != null && set < tankMax
-            views.setTextColor(R.id.tank_minus, context.getColor(if (canMinus) R.color.text_primary else R.color.text_secondary))
-            views.setTextColor(R.id.tank_plus, if (canPlus) 0xFF13262B.toInt() else 0x8013262B.toInt())
-            views.setOnClickPendingIntent(R.id.tank_minus, broadcast(context, id, LwpWidgetProvider.ACTION_TANK_MINUS))
-            views.setOnClickPendingIntent(R.id.tank_plus, broadcast(context, id, LwpWidgetProvider.ACTION_TANK_PLUS))
-        }
-
         // --- Tag / Woche / Monat
         for ((m, tabId) in TABS) {
             val on = m == mode
@@ -444,13 +451,12 @@ object WidgetRenderer {
         // Schriftgröße des Systems. Lieber etwas zu wenig Höhe schätzen: Dann füllt das Diagramm die volle
         // Breite und unten bleibt höchstens etwas Luft. Bei zu viel Höhe würde es schmal und mittig.
         val f = max(1f, context.resources.configuration.fontScale)
-        val faultDp = if (faults.isNotEmpty()) 26 * f else 0f
         var showCost: Boolean
         val chartWidthDp: Int
         var chartHeightDp: Int
         when (layout) {
             Layout.PORTRAIT -> {
-                val chrome = 54 + 60 + 28 + f * (58 + (if (tank != null) 72 else 0) + 27) + faultDp
+                val chrome = 54 + 60 + 28 + f * (58 + 96 + 27)
                 val costDp = 85 * f
                 showCost = heightDp - chrome - costDp >= 90
                 chartWidthDp = widthDp - 24
@@ -458,7 +464,7 @@ object WidgetRenderer {
             }
             Layout.SPLIT -> {
                 val middle = heightDp - 113
-                val left = f * (65 + (if (tank != null) 56 else 0)) + faultDp + 6
+                val left = f * (48 + 92) + 6
                 showCost = middle - left - 85 * f >= 0
                 chartWidthDp = ((widthDp - 24 - 8) * 0.54f).roundToInt()
                 chartHeightDp = (middle - 27 * f - 4).roundToInt()
@@ -594,7 +600,7 @@ object WidgetRenderer {
             PendingIntent.getActivity(context, 0, comfortCloud ?: Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
         views.setOnClickPendingIntent(R.id.root, open)
-        views.setOnClickPendingIntent(R.id.fault_line, open)
+        views.setOnClickPendingIntent(R.id.status_box, open)
         // Kostenkarte öffnet unsere App (dort wird der Strompreis eingestellt)
         views.setOnClickPendingIntent(R.id.cost_box, cachedPi("own") {
             PendingIntent.getActivity(
