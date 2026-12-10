@@ -506,7 +506,13 @@ object WidgetRenderer {
                     ChartFiles.uri(context, day, pxW, pxH, scale, currentHour = if (offset == 0) LocalTime.now().hour else null),
                 )
                 views.setTextViewText(R.id.total_date, date.format(dateFormat))
-                views.setTextViewText(R.id.updated, footerStatus ?: "Stand $stand")
+                // Ohne Kostenkarte steht der Monat unten links: „Dez ≈ 37,11 € · Stand 08:30“
+                val monthCost = if (!showCost && offset == 0) {
+                    val kwhMonth = Periods.monthSoFar(storage, today)
+                    Periods.monthShort(java.time.YearMonth.from(today)).substringBefore(" ") + " ≈ " +
+                        Periods.euro(Periods.cost(storage, kwhMonth, today.withDayOfMonth(1), today.dayOfMonth)) + " · "
+                } else ""
+                views.setTextViewText(R.id.updated, footerStatus ?: "${monthCost}Stand $stand")
                 views.setTextViewText(R.id.total, day?.let { String.format(Locale.US, "%.2f", it.total) } ?: "–")
                 val dayCost = day?.let { Periods.cost(storage, it.total, date, 1) }
                 views.setTextViewText(
