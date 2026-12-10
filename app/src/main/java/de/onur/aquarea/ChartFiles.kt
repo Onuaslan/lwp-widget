@@ -17,14 +17,24 @@ import java.io.File
  * Ein Bild wird nur neu gezeichnet, wenn sich Daten oder Größe ändern.
  */
 object ChartFiles {
-    fun uri(context: Context, day: DayConsumption?, w: Int, h: Int, scale: Float, currentHour: Int?): Uri {
+    fun uri(context: Context, day: DayConsumption?, w: Int, h: Int, scale: Float, currentHour: Int?): Uri =
+        file(context, listOf("v2", day?.date, day?.hours?.hashCode(), w, h, scale, currentHour).hashCode()) {
+            ChartRenderer.render(day, w, h, scale, currentHour)
+        }
+
+    /** Wochen-/Monatsdiagramm. */
+    fun barsUri(context: Context, bars: List<Bar>, w: Int, h: Int, scale: Float): Uri =
+        file(context, listOf("b1", bars.hashCode(), w, h, scale).hashCode()) {
+            ChartRenderer.renderBars(bars, w, h, scale)
+        }
+
+    private fun file(context: Context, key: Int, draw: () -> Bitmap): Uri {
         val dir = File(context.cacheDir, "charts").apply { mkdirs() }
-        val key = listOf("v2", day?.date, day?.hours?.hashCode(), w, h, scale, currentHour).hashCode()
         val name = "chart_${Integer.toHexString(key)}.png"
         val file = File(dir, name)
         if (!file.exists()) {
             val tmp = File(dir, "$name.tmp")
-            val bmp = ChartRenderer.render(day, w, h, scale, currentHour)
+            val bmp = draw()
             tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bmp.recycle()
             tmp.renameTo(file)
