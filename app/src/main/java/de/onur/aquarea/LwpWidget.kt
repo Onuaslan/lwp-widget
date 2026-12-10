@@ -280,6 +280,7 @@ class LwpWidgetProvider : AppWidgetProvider() {
 
 object WidgetRenderer {
     private val dateFormat = DateTimeFormatter.ofPattern("dd MM yyyy")
+    private val shortDate = DateTimeFormatter.ofPattern("d.M.")
 
     fun render(context: Context, manager: AppWidgetManager, id: Int, refreshing: Boolean = false) {
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return
@@ -335,9 +336,11 @@ object WidgetRenderer {
         val faults = status?.faults.orEmpty()
 
         // --- Live-Werte, Abtauen und Störung
-        views.setTextViewText(R.id.outdoor, status?.outdoorTemperature?.let { "$it °C" } ?: "–")
-        views.setTextViewText(R.id.flow, status?.flowTemperature?.let { "$it °C" } ?: "–")
-        views.setTextViewText(R.id.tank_temp, status?.tank?.temperatureNow?.let { "$it °C" } ?: "–")
+        // Kompakt: „3°“ statt „3 °C“, damit alles in eine Zeile passt
+        val unit = if (layout == Layout.COMPACT) "°" else " °C"
+        views.setTextViewText(R.id.outdoor, status?.outdoorTemperature?.let { "$it$unit" } ?: "–")
+        views.setTextViewText(R.id.flow, status?.flowTemperature?.let { "$it$unit" } ?: "–")
+        views.setTextViewText(R.id.tank_temp, status?.tank?.temperatureNow?.let { "$it$unit" } ?: "–")
         val activity = status?.activity
         val activityText = when {
             faults.isNotEmpty() -> if (layout == Layout.COMPACT) "Störung" else "⚠ Störung"
@@ -407,7 +410,7 @@ object WidgetRenderer {
             val tankPending = storage.tankPendingUntil > System.currentTimeMillis()
             val tankSending = tankPending && storage.tankSentSeq == storage.tankSeq
             val set = if (tankPending) storage.tankPendingTarget else tank.heatSet
-            views.setTextViewText(R.id.tank_set, (set?.let { "$it °C" } ?: "–") + if (tankPending) " …" else "")
+            views.setTextViewText(R.id.tank_set, (set?.let { "$it$unit" } ?: "–") + if (tankPending) " …" else "")
             views.setTextColor(R.id.tank_set, context.getColor(if (tankPending) R.color.pending else R.color.text_primary))
             views.setTextViewText(R.id.tank_ist, tank.temperatureNow?.let { "Ist $it °C" } ?: "")
             views.setTextViewText(
@@ -435,54 +438,64 @@ object WidgetRenderer {
             views.setOnClickPendingIntent(tabId, viewIntent(context, id, m))
         }
 
-        // --- Platz aufteilen (dp): was passt, wird gezeigt, der Rest geht ans Diagramm
-        val faultDp = if (faults.isNotEmpty()) 24 else 0
-        val tankDp = if (tank != null) 54 else 0
+        // --- Platz aufteilen (dp). Werte am Gerät gemessen (Screenshots 10.12.); Textteile wachsen mit der
+        // Schriftgröße des Systems. Lieber etwas zu wenig Höhe schätzen: Dann füllt das Diagramm die volle
+        // Breite und unten bleibt höchstens etwas Luft. Bei zu viel Höhe würde es schmal und mittig.
+        val f = max(1f, context.resources.configuration.fontScale)
+        val faultDp = if (faults.isNotEmpty()) 26 * f else 0f
         var showCost: Boolean
         val chartWidthDp: Int
         var chartHeightDp: Int
         when (layout) {
             Layout.PORTRAIT -> {
-                val chrome = 40 + 56 + faultDp + tankDp + 30 + 46 + 18
-                showCost = heightDp - chrome - 66 >= 110
+                val chrome = 54 + 60 + 28 + f * (58 + (if (tank != null) 72 else 0) + 27) + faultDp
+                val costDp = 85 * f
+                showCost = heightDp - chrome - costDp >= 90
                 chartWidthDp = widthDp - 24
-                chartHeightDp = heightDp - chrome - (if (showCost) 66 else 0)
+                chartHeightDp = (heightDp - chrome - (if (showCost) costDp else 0f)).roundToInt()
             }
             Layout.SPLIT -> {
-                val middle = heightDp - 46 - 42 - 14
-                val left = 68 + faultDp + tankDp
-                showCost = middle - left - 66 >= 0
-                views.setViewVisibility(R.id.tank_hint, if (middle - left >= 8) View.VISIBLE else View.GONE)
+                val middle = heightDp - 113
+                val left = f * (65 + (if (tank != null) 56 else 0)) + faultDp + 6
+                showCost = middle - left - 85 * f >= 0
                 chartWidthDp = ((widthDp - 24 - 8) * 0.54f).roundToInt()
-                chartHeightDp = middle - 24
+                chartHeightDp = (middle - 27 * f - 4).roundToInt()
             }
             Layout.COMPACT -> {
                 showCost = false
                 chartWidthDp = ((widthDp - 20 - 6) * 0.54f).roundToInt()
-                chartHeightDp = heightDp - 36 - 33 - 10 - 19
+                chartHeightDp = (heightDp - 96 - 24 * f - 3).roundToInt()
             }
         }
         views.setViewVisibility(R.id.cost_box, if (showCost) View.VISIBLE else View.GONE)
 
-        // Legende: im Querformat nur, wenn neben den Reitern Platz ist
-        val legendRoom = when (layout) {
-            Layout.PORTRAIT -> widthDp - 24 - 130
-            Layout.SPLIT -> chartWidthDp - 120
-            Layout.COMPACT -> 0
-        }
+        // Legende: nur so viele Einträge, wie neben den Reitern Platz haben (nie abschneiden)
         val cmpMode = mode != ViewMode.DAY
-        val fullLegend = legendRoom >= (if (cmpMode) 190 else 150)
-        views.setViewVisibility(R.id.legend, if (fullLegend || (cmpMode && legendRoom >= 72)) View.VISIBLE else View.GONE)
-        views.setViewVisibility(R.id.legend_ww, if (fullLegend) View.VISIBLE else View.GONE)
-        views.setViewVisibility(R.id.legend_heat, if (fullLegend) View.VISIBLE else View.GONE)
-        views.setViewVisibility(R.id.legend_cool, if (fullLegend && !cmpMode) View.VISIBLE else View.GONE)
-        views.setViewVisibility(R.id.legend_cmp, if (cmpMode) View.VISIBLE else View.GONE)
+        val tabsDp = when (layout) {
+            Layout.PORTRAIT -> 170 * f
+            Layout.SPLIT -> 150 * f
+            Layout.COMPACT -> 130 * f
+        }
+        var room = (if (layout == Layout.PORTRAIT) widthDp - 24 else chartWidthDp) - tabsDp - 6
+        val cmpLabel = when (mode) {
+            ViewMode.WEEK -> "Vorwoche"
+            ViewMode.MONTH -> Periods.monthShort(Periods.monthOf(offset, today).minusYears(1))
+            ViewMode.DAY -> ""
+        }
+        fun take(need: Float): Boolean = (room >= need).also { if (it) room -= need }
+        val order = if (cmpMode) listOf(R.id.legend_cmp to (cmpLabel.length * 6.5f + 22) * f, R.id.legend_heat to 62 * f, R.id.legend_ww to 40 * f)
+        else listOf(R.id.legend_heat to 62 * f, R.id.legend_ww to 40 * f, R.id.legend_cool to 64 * f)
+        val shown = order.filter { (_, need) -> take(need) }.map { it.first }.toSet()
+        for (chip in listOf(R.id.legend_ww, R.id.legend_heat, R.id.legend_cool, R.id.legend_cmp)) {
+            views.setViewVisibility(chip, if (chip in shown) View.VISIBLE else View.GONE)
+        }
+        views.setViewVisibility(R.id.legend, if (shown.isEmpty()) View.GONE else View.VISIBLE)
 
         // --- Diagramm in genau der verfügbaren Größe zeichnen, damit nichts gestaucht wird
         val density = context.resources.displayMetrics.density
         val cw = max(120, chartWidthDp)
-        val (minRatio, maxRatio) = if (layout == Layout.PORTRAIT) 2f to 3.2f else 1.1f to 3.2f
-        chartHeightDp = max(56, chartHeightDp).coerceIn((cw / maxRatio).roundToInt(), (cw / minRatio).roundToInt())
+        val (minRatio, maxRatio) = if (layout == Layout.PORTRAIT) 1.6f to 3.6f else 1.1f to 3.6f
+        chartHeightDp = max(48, chartHeightDp).coerceIn((cw / maxRatio).roundToInt(), (cw / minRatio).roundToInt())
         // Bitmaps in RemoteViews sind in der Größe begrenzt – Auflösung notfalls reduzieren
         val scale = min(density, 1000f / cw)
         val pxW = (cw * scale).roundToInt()
@@ -505,14 +518,17 @@ object WidgetRenderer {
                     R.id.chart,
                     ChartFiles.uri(context, day, pxW, pxH, scale, currentHour = if (offset == 0) LocalTime.now().hour else null),
                 )
-                views.setTextViewText(R.id.total_date, date.format(dateFormat))
-                // Ohne Kostenkarte steht der Monat unten links: „Dez ≈ 37,11 € · Stand 08:30“
-                val monthCost = if (!showCost && offset == 0) {
+                if (showCost || storage.lastRefresh <= 0) {
+                    views.setTextViewText(R.id.total_date, date.format(dateFormat))
+                    views.setTextViewText(R.id.updated, footerStatus ?: "Stand $stand")
+                } else {
+                    // Ohne Kostenkarte: oben „10.12. · 08:44“, darunter die Monatskosten „Dez ≈ 45,53 €“
+                    views.setTextViewText(R.id.total_date, date.format(shortDate) + " · " + stand)
                     val kwhMonth = Periods.monthSoFar(storage, today)
-                    Periods.monthShort(java.time.YearMonth.from(today)).substringBefore(" ") + " ≈ " +
-                        Periods.euro(Periods.cost(storage, kwhMonth, today.withDayOfMonth(1), today.dayOfMonth)) + " · "
-                } else ""
-                views.setTextViewText(R.id.updated, footerStatus ?: "${monthCost}Stand $stand")
+                    val monthCost = Periods.monthShort(java.time.YearMonth.from(today)).substringBefore(" ") + " ≈ " +
+                        Periods.euro(Periods.cost(storage, kwhMonth, today.withDayOfMonth(1), today.dayOfMonth))
+                    views.setTextViewText(R.id.updated, footerStatus ?: monthCost)
+                }
                 views.setTextViewText(R.id.total, day?.let { String.format(Locale.US, "%.2f", it.total) } ?: "–")
                 val dayCost = day?.let { Periods.cost(storage, it.total, date, 1) }
                 views.setTextViewText(
@@ -525,8 +541,15 @@ object WidgetRenderer {
                 val pv = if (mode == ViewMode.WEEK) Periods.week(storage, offset, today) else Periods.month(storage, offset, today)
                 views.setImageViewUri(R.id.chart, ChartFiles.barsUri(context, pv.bars, pxW, pxH, scale))
                 views.setTextViewText(R.id.legend_cmp_text, pv.legendLabel)
-                views.setTextViewText(R.id.total_date, pv.title)
-                views.setTextViewText(R.id.updated, footerStatus ?: "${pv.subtitle} · Stand $stand")
+                if (layout == Layout.PORTRAIT) {
+                    views.setTextViewText(R.id.total_date, pv.title)
+                    views.setTextViewText(R.id.updated, footerStatus ?: "${pv.subtitle} · Stand $stand")
+                } else {
+                    // schmal: „KW 50 · 08:44“ / „Dez 2026 · 08:44“, darunter der Zeitraum
+                    val shortTitle = if (mode == ViewMode.WEEK) pv.title else Periods.monthShort(Periods.monthOf(offset, today))
+                    views.setTextViewText(R.id.total_date, if (storage.lastRefresh > 0) "$shortTitle · $stand" else shortTitle)
+                    views.setTextViewText(R.id.updated, footerStatus ?: pv.subtitle)
+                }
                 views.setTextViewText(R.id.total, String.format(Locale.US, "%.1f", pv.total))
                 views.setTextViewText(R.id.cost_line, "≈ " + Periods.euro(Periods.cost(storage, pv.total, pv.firstDay, pv.days)))
                 val pct = pv.changePct
