@@ -37,7 +37,11 @@ class LwpWidgetProvider : AppWidgetProvider() {
 
     override fun onEnabled(context: Context) = RefreshJob.schedulePeriodic(context)
 
-    override fun onDisabled(context: Context) = RefreshJob.cancelPeriodic(context)
+    override fun onDisabled(context: Context) {
+        // Der Hintergrund-Abruf läuft weiter, wenn Meldungen oder ein Urlaubsplan ihn brauchen
+        val s = Storage(context)
+        if (!s.notifyFaults && !s.notifyLimit && s.holidayFrom == null) RefreshJob.cancelPeriodic(context)
+    }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach { WidgetRenderer.render(context, manager, it) }
@@ -121,16 +125,69 @@ class LwpWidgetProvider : AppWidgetProvider() {
                     }
                 }
             }
-            ACTION_PREV, ACTION_NEXT -> {
-                val delta = if (intent.action == ACTION_PREV) 1 else -1
-                val offset = (storage.dayOffset(id) + delta).coerceIn(0, MAX_DAYS_BACK)
-                storage.setDayOffset(id, offset)
-                WidgetRenderer.render(context, manager, id)
-                // fehlende oder unvollständige (tagsüber geladene) Tage nachladen
-                if (storage.consumption(LocalDate.now().minusDays(offset.toLong()).toString())?.isFinal() != true) {
-                    refreshDirect(context)
+            ACTION_TANK_MINUS, ACTION_TANK_PLUS -> {
+                val status = storage.status ?: return
+                val tank = status.tank ?: return
+                val pendingNow = storage.tankPendingUntil > System.currentTimeMillis()
+                val base = if (pendingNow) storage.tankPendingTarget else tank.heatSet ?: return
+                val target = (base + if (intent.action == ACTION_TANK_PLUS) 1 else -1)
+                    .coerceIn(tank.heatMin ?: 40, tank.heatMax ?: 65)
+                // Wert sofort anzeigen; gesendet wird erst 2 s nach dem letzten Tippen
+                storage.tankPendingTarget = target
+                storage.tankPendingUntil = System.currentTimeMillis() + 60_000
+                val seq = storage.tankSeq + 1
+                storage.tankSeq = seq
+                LwpWidgetProvider.renderAll(context)
+                debounced(context, isLatest = { storage.tankSeq == seq }) {
+                    val current = storage.status ?: status
+                    if (target == current.tank?.heatSet) {
+                        storage.tankPendingUntil = 0
+                        return@debounced
+                    }
+                    storage.tankSentSeq = seq
+                    LwpWidgetProvider.renderAll(context)
+                    val repo = Repository.get(context)
+                    val now = System.currentTimeMillis()
+                    try {
+                        repo.client.setTankTemperature(pump(context, storage), target)
+                        storage.lastError = null
+                        repo.changeLog.put(ChangeLog.Entry(now, now, "Widget", "Warmwasser-Soll", current.tank?.heatSet?.toString(), "$target", ChangeLog.Result.SENT))
+                        RefreshJob.refreshAfterCommand(context)
+                    } catch (e: Exception) {
+                        storage.lastError = "Warmwasser-Soll fehlgeschlagen: " + (e.message ?: e.javaClass.simpleName)
+                        repo.changeLog.put(ChangeLog.Entry(now, now, "Widget", "Warmwasser-Soll", current.tank?.heatSet?.toString(), "$target", ChangeLog.Result.ERROR, detail = e.message))
+                        if (storage.tankSeq == seq) storage.tankPendingUntil = 0
+                    }
                 }
             }
+            ACTION_VIEW -> {
+                val mode = intent.getStringExtra(EXTRA_VIEW)?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() } ?: return
+                storage.setViewMode(id, mode)
+                WidgetRenderer.render(context, manager, id)
+                if (needsData(storage, mode, 0)) refreshDirect(context)
+            }
+            ACTION_PREV, ACTION_NEXT -> {
+                val delta = if (intent.action == ACTION_PREV) 1 else -1
+                val mode = storage.viewMode(id)
+                val maxBack = when (mode) {
+                    ViewMode.DAY -> MAX_DAYS_BACK
+                    ViewMode.WEEK -> MAX_WEEKS_BACK
+                    ViewMode.MONTH -> MAX_MONTHS_BACK
+                }
+                val offset = (storage.dayOffset(id) + delta).coerceIn(0, maxBack)
+                storage.setDayOffset(id, offset)
+                WidgetRenderer.render(context, manager, id)
+                // fehlende oder unvollständige Daten nachladen
+                if (needsData(storage, mode, offset)) refreshDirect(context)
+            }
+        }
+    }
+
+    /** Fehlen für diese Ansicht noch Daten (oder sind sie unvollständig)? */
+    private fun needsData(storage: Storage, mode: ViewMode, offset: Int): Boolean = when (mode) {
+        ViewMode.DAY -> storage.consumption(LocalDate.now().minusDays(offset.toLong()).toString())?.isFinal() != true
+        else -> Periods.neededMonths(mode, offset).any { m ->
+            !m.isAfter(java.time.YearMonth.now()) && storage.period(m.toString())?.isFinal() != true
         }
     }
 
@@ -201,7 +258,13 @@ class LwpWidgetProvider : AppWidgetProvider() {
         const val ACTION_SELECT_OP = "de.onur.aquarea.SELECT_OPERATION"
         const val EXTRA_OP = "operation"
         const val ACTION_TOGGLE_FORCE = "de.onur.aquarea.TOGGLE_FORCE_DHW"
+        const val ACTION_TANK_MINUS = "de.onur.aquarea.TANK_MINUS"
+        const val ACTION_TANK_PLUS = "de.onur.aquarea.TANK_PLUS"
+        const val ACTION_VIEW = "de.onur.aquarea.VIEW_MODE"
+        const val EXTRA_VIEW = "view"
         const val MAX_DAYS_BACK = 13
+        const val MAX_WEEKS_BACK = 52
+        const val MAX_MONTHS_BACK = 24
 
         fun widgetIds(context: Context): IntArray =
             AppWidgetManager.getInstance(context)
@@ -217,11 +280,6 @@ class LwpWidgetProvider : AppWidgetProvider() {
 
 object WidgetRenderer {
     private val dateFormat = DateTimeFormatter.ofPattern("dd MM yyyy")
-
-    /** Höhe aller Elemente außer dem Diagramm (dp), mit und ohne Legende. */
-    private const val CHROME_DP = 170
-    private const val LEGEND_DP = 28
-    private const val MIN_CHART_DP = 110
 
     fun render(context: Context, manager: AppWidgetManager, id: Int, refreshing: Boolean = false) {
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return
@@ -252,41 +310,63 @@ object WidgetRenderer {
         manager.updateAppWidget(id, buildViews(context, id, widthDp, heightDp, refreshing))
     }
 
+    private enum class Layout { PORTRAIT, SPLIT, COMPACT }
+
     private fun buildViews(context: Context, id: Int, widthDp: Int, heightDp: Int, refreshing: Boolean): RemoteViews {
         val storage = Storage(context)
-        // Flach und breit (z.B. Querformat): Live-Werte links, Diagramm rechts
-        // Querformat nur, wenn rechts alle Knöpfe ganz hineinpassen (sonst würde abgeschnitten)
-        val buttonsDp = (if (storage.status?.coolingSupported == true) 5 else 3) * 46 + 56
-        val wide = heightDp < 230 && widthDp >= heightDp * 1.7f && widthDp - 24 - 150 - 10 >= buttonsDp
-        val views = RemoteViews(context.packageName, if (wide) R.layout.widget_lwp_wide else R.layout.widget_lwp)
+        // 4×3 und breiter: Querformat (Hauptlayout). Flach wie 4×2: kompakt. Deutlich höher als breit: Hochformat.
+        val layout = when {
+            heightDp < 215 && widthDp >= 240 -> Layout.COMPACT
+            widthDp >= heightDp * 1.05f -> Layout.SPLIT
+            else -> Layout.PORTRAIT
+        }
+        val views = RemoteViews(
+            context.packageName,
+            when (layout) {
+                Layout.PORTRAIT -> R.layout.widget_lwp
+                Layout.SPLIT -> R.layout.widget_lwp_wide
+                Layout.COMPACT -> R.layout.widget_lwp_compact
+            },
+        )
         val status = storage.status
+        val mode = storage.viewMode(id)
         val offset = storage.dayOffset(id)
-        val date = LocalDate.now().minusDays(offset.toLong())
-        val day = storage.consumption(date.toString())
+        val today = LocalDate.now()
+        val faults = status?.faults.orEmpty()
 
-        // Unten links: der Tag, den das Diagramm zeigt, mit Blättern
-        views.setTextViewText(R.id.total_date, date.format(dateFormat))
-        views.setViewVisibility(R.id.next, if (offset > 0) View.VISIBLE else View.INVISIBLE)
-
-        // Live-Werte
+        // --- Live-Werte, Abtauen und Störung
         views.setTextViewText(R.id.outdoor, status?.outdoorTemperature?.let { "$it °C" } ?: "–")
         views.setTextViewText(R.id.flow, status?.flowTemperature?.let { "$it °C" } ?: "–")
         views.setTextViewText(R.id.tank_temp, status?.tank?.temperatureNow?.let { "$it °C" } ?: "–")
         val activity = status?.activity
-        // Im Widget ist wenig Platz: Warmwasser als „WW“ abkürzen
-        views.setTextViewText(R.id.activity, if (activity == Activity.HOT_WATER) "WW" else activity?.label ?: "–")
+        val activityText = when {
+            faults.isNotEmpty() -> if (layout == Layout.COMPACT) "Störung" else "⚠ Störung"
+            activity == Activity.HOT_WATER -> "WW"
+            else -> activity?.label ?: "–"
+        }
+        views.setTextViewText(R.id.activity, activityText)
+        views.setTextColor(R.id.activity, context.getColor(if (faults.isNotEmpty()) R.color.fault_text else R.color.text_primary))
         views.setImageViewResource(
             R.id.activity_dot,
-            when (activity) {
-                Activity.HEATING -> R.drawable.dot_heat
-                Activity.HOT_WATER -> R.drawable.dot_hot_water
-                Activity.DEFROST -> R.drawable.dot_defrost
-                Activity.COOLING -> R.drawable.dot_cool
+            when {
+                faults.isNotEmpty() -> R.drawable.dot_fault
+                activity == Activity.HEATING -> R.drawable.dot_heat
+                activity == Activity.HOT_WATER -> R.drawable.dot_hot_water
+                activity == Activity.DEFROST -> R.drawable.dot_defrost
+                activity == Activity.COOLING -> R.drawable.dot_cool
                 else -> R.drawable.dot_idle
             }
         )
+        views.setInt(R.id.live_box, "setBackgroundResource", if (faults.isNotEmpty()) R.drawable.live_bg_fault else R.drawable.live_bg)
+        if (faults.isNotEmpty()) {
+            val codes = faults.joinToString(", ")
+            views.setTextViewText(R.id.fault_line, if (layout == Layout.COMPACT) "⚠ $codes" else "⚠ Fehler $codes · Tippen öffnet Comfort Cloud")
+            views.setViewVisibility(R.id.fault_line, View.VISIBLE)
+        } else {
+            views.setViewVisibility(R.id.fault_line, View.GONE)
+        }
 
-        // Betriebsart-Knöpfe: der aktive (bzw. gerade gewählte) ist rot umrandet, die anderen blass.
+        // --- Betriebsart-Knöpfe: der aktive (bzw. gerade gewählte) ist umrandet, die anderen blass.
         // Kühl-Knöpfe nur, wenn die Anlage kühlen kann.
         val pending = storage.dhwPendingUntil > System.currentTimeMillis()
         val sending = pending && storage.opSentSeq == storage.opSeq
@@ -304,7 +384,7 @@ object WidgetRenderer {
         }
         views.setViewVisibility(R.id.mode_pending, if (sending) View.VISIBLE else View.GONE)
 
-        // Warmwasser erzwingen: rot umrandet = aktiv, blass = aus
+        // Warmwasser erzwingen: umrandet = aktiv, blass = aus
         if (status?.tank == null) {
             views.setViewVisibility(R.id.force_toggle, View.GONE)
         } else {
@@ -316,60 +396,192 @@ object WidgetRenderer {
             views.setOnClickPendingIntent(R.id.force_toggle, broadcast(context, id, LwpWidgetProvider.ACTION_TOGGLE_FORCE))
         }
 
-        // Legende nur, wenn das Diagramm trotzdem genug Höhe behält (sonst z.B. im Querformat ausblenden)
-        val showLegend = if (wide) heightDp - 16 - 44 - 28 >= 80 else heightDp - CHROME_DP - LEGEND_DP >= MIN_CHART_DP
-        views.setViewVisibility(R.id.legend, if (showLegend) View.VISIBLE else View.GONE)
-
-        // Diagramm in genau der verfügbaren Größe zeichnen, damit nichts gestaucht wird
-        val density = context.resources.displayMetrics.density
-        val chartHeightGuessDp = if (wide) {
-            max(60, heightDp - 16 - 44 - 4 - (if (showLegend) 26 else 0)) // Knopfzeile (+ Legende)
+        // --- Warmwasser-Soll mit − / + (gesendet wird erst 2 s nach dem letzten Tippen)
+        val tank = status?.tank
+        val tankMin = tank?.heatMin ?: 40
+        val tankMax = tank?.heatMax ?: 65
+        if (tank == null) {
+            views.setViewVisibility(R.id.ww_box, View.GONE)
         } else {
-            max(64, heightDp - CHROME_DP - (if (showLegend) LEGEND_DP else 0))
+            views.setViewVisibility(R.id.ww_box, View.VISIBLE)
+            val tankPending = storage.tankPendingUntil > System.currentTimeMillis()
+            val tankSending = tankPending && storage.tankSentSeq == storage.tankSeq
+            val set = if (tankPending) storage.tankPendingTarget else tank.heatSet
+            views.setTextViewText(R.id.tank_set, (set?.let { "$it °C" } ?: "–") + if (tankPending) " …" else "")
+            views.setTextColor(R.id.tank_set, context.getColor(if (tankPending) R.color.pending else R.color.text_primary))
+            views.setTextViewText(R.id.tank_ist, tank.temperatureNow?.let { "Ist $it °C" } ?: "")
+            views.setTextViewText(
+                R.id.tank_hint,
+                when {
+                    tankSending -> "wird gesendet …"
+                    tankPending -> "sendet in 2 s …"
+                    else -> "einstellbar $tankMin–$tankMax °C"
+                },
+            )
+            views.setTextColor(R.id.tank_hint, context.getColor(if (tankPending) R.color.pending else R.color.text_secondary))
+            val canMinus = set != null && set > tankMin
+            val canPlus = set != null && set < tankMax
+            views.setTextColor(R.id.tank_minus, context.getColor(if (canMinus) R.color.text_primary else R.color.text_secondary))
+            views.setTextColor(R.id.tank_plus, if (canPlus) 0xFF13262B.toInt() else 0x8013262B.toInt())
+            views.setOnClickPendingIntent(R.id.tank_minus, broadcast(context, id, LwpWidgetProvider.ACTION_TANK_MINUS))
+            views.setOnClickPendingIntent(R.id.tank_plus, broadcast(context, id, LwpWidgetProvider.ACTION_TANK_PLUS))
         }
-        // Die Breite meldet der Launcher zuverlässig, die Höhe nicht immer (z.B. aufgeklapptes Falt-Handy).
-        // Daher immer die volle Breite nutzen und das Seitenverhältnis zwischen 2:1 und 3,2:1 halten:
-        // Passt es nicht ganz hinein, wird das Bild verkleinert, aber nie vergrößert oder verzerrt.
-        val chartWidthDp = max(120, if (wide) widthDp - 24 - 150 - 10 else widthDp - 24)
-        val chartHeightDp = chartHeightGuessDp.coerceIn((chartWidthDp / 3.2f).roundToInt(), (chartWidthDp / 2f).roundToInt())
-        // Bitmaps in RemoteViews sind in der Größe begrenzt – Auflösung notfalls reduzieren
-        val scale = min(density, 1000f / chartWidthDp)
-        val chartUri = ChartFiles.uri(
-            context,
-            day,
-            (chartWidthDp * scale).roundToInt(),
-            (chartHeightDp * scale).roundToInt(),
-            scale,
-            currentHour = if (offset == 0) LocalTime.now().hour else null,
-        )
-        views.setImageViewUri(R.id.chart, chartUri)
-        views.setTextViewText(R.id.total, day?.let { String.format(Locale.US, "%.2f", it.total) } ?: "–")
 
-        // Fußzeile
-        val footer = when {
+        // --- Tag / Woche / Monat
+        for ((m, tabId) in TABS) {
+            val on = m == mode
+            views.setInt(tabId, "setBackgroundResource", if (on) R.drawable.tab_on else R.drawable.tab_off)
+            views.setTextColor(tabId, context.getColor(if (on) R.color.text_primary else R.color.text_secondary))
+            views.setOnClickPendingIntent(tabId, viewIntent(context, id, m))
+        }
+
+        // --- Platz aufteilen (dp): was passt, wird gezeigt, der Rest geht ans Diagramm
+        val faultDp = if (faults.isNotEmpty()) 24 else 0
+        val tankDp = if (tank != null) 54 else 0
+        var showCost: Boolean
+        val chartWidthDp: Int
+        var chartHeightDp: Int
+        when (layout) {
+            Layout.PORTRAIT -> {
+                val chrome = 40 + 56 + faultDp + tankDp + 30 + 46 + 18
+                showCost = heightDp - chrome - 66 >= 110
+                chartWidthDp = widthDp - 24
+                chartHeightDp = heightDp - chrome - (if (showCost) 66 else 0)
+            }
+            Layout.SPLIT -> {
+                val middle = heightDp - 46 - 42 - 14
+                val left = 68 + faultDp + tankDp
+                showCost = middle - left - 66 >= 0
+                views.setViewVisibility(R.id.tank_hint, if (middle - left >= 8) View.VISIBLE else View.GONE)
+                chartWidthDp = ((widthDp - 24 - 8) * 0.54f).roundToInt()
+                chartHeightDp = middle - 24
+            }
+            Layout.COMPACT -> {
+                showCost = false
+                chartWidthDp = ((widthDp - 20 - 6) * 0.54f).roundToInt()
+                chartHeightDp = heightDp - 36 - 33 - 10 - 19
+            }
+        }
+        views.setViewVisibility(R.id.cost_box, if (showCost) View.VISIBLE else View.GONE)
+
+        // Legende: im Querformat nur, wenn neben den Reitern Platz ist
+        val legendRoom = when (layout) {
+            Layout.PORTRAIT -> widthDp - 24 - 130
+            Layout.SPLIT -> chartWidthDp - 120
+            Layout.COMPACT -> 0
+        }
+        val cmpMode = mode != ViewMode.DAY
+        val fullLegend = legendRoom >= (if (cmpMode) 190 else 150)
+        views.setViewVisibility(R.id.legend, if (fullLegend || (cmpMode && legendRoom >= 72)) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.legend_ww, if (fullLegend) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.legend_heat, if (fullLegend) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.legend_cool, if (fullLegend && !cmpMode) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.legend_cmp, if (cmpMode) View.VISIBLE else View.GONE)
+
+        // --- Diagramm in genau der verfügbaren Größe zeichnen, damit nichts gestaucht wird
+        val density = context.resources.displayMetrics.density
+        val cw = max(120, chartWidthDp)
+        val (minRatio, maxRatio) = if (layout == Layout.PORTRAIT) 2f to 3.2f else 1.1f to 3.2f
+        chartHeightDp = max(56, chartHeightDp).coerceIn((cw / maxRatio).roundToInt(), (cw / minRatio).roundToInt())
+        // Bitmaps in RemoteViews sind in der Größe begrenzt – Auflösung notfalls reduzieren
+        val scale = min(density, 1000f / cw)
+        val pxW = (cw * scale).roundToInt()
+        val pxH = (chartHeightDp * scale).roundToInt()
+
+        val stand = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(storage.lastRefresh))
+        val footerStatus = when {
             refreshing || System.currentTimeMillis() - storage.refreshingSince < Refresher.MAX_WAIT_MS -> "Aktualisiere …"
             storage.lastError != null -> "⚠ ${storage.lastError}"
-            storage.lastRefresh > 0 ->
-                "Stand " + SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(storage.lastRefresh))
+            storage.lastRefresh > 0 -> null
             else -> "Tippen zum Aktualisieren"
         }
-        views.setTextViewText(R.id.updated, footer)
+        val tariff = storage.tariff
+        views.setViewVisibility(R.id.next, if (offset > 0) View.VISIBLE else View.INVISIBLE)
+        when (mode) {
+            ViewMode.DAY -> {
+                val date = today.minusDays(offset.toLong())
+                val day = storage.consumption(date.toString())
+                views.setImageViewUri(
+                    R.id.chart,
+                    ChartFiles.uri(context, day, pxW, pxH, scale, currentHour = if (offset == 0) LocalTime.now().hour else null),
+                )
+                views.setTextViewText(R.id.total_date, date.format(dateFormat))
+                views.setTextViewText(R.id.updated, footerStatus ?: "Stand $stand")
+                views.setTextViewText(R.id.total, day?.let { String.format(Locale.US, "%.2f", it.total) } ?: "–")
+                val dayCost = day?.let { Periods.cost(storage, it.total, date, 1) }
+                views.setTextViewText(
+                    R.id.cost_line,
+                    dayCost?.let { "≈ " + Periods.euro(it) + if (layout == Layout.PORTRAIT && !showCost) " · " + (if (offset == 0) "heute" else "Tag") else "" } ?: "",
+                )
+                views.setViewVisibility(R.id.compare_badge, View.GONE)
+            }
+            ViewMode.WEEK, ViewMode.MONTH -> {
+                val pv = if (mode == ViewMode.WEEK) Periods.week(storage, offset, today) else Periods.month(storage, offset, today)
+                views.setImageViewUri(R.id.chart, ChartFiles.barsUri(context, pv.bars, pxW, pxH, scale))
+                views.setTextViewText(R.id.legend_cmp_text, pv.legendLabel)
+                views.setTextViewText(R.id.total_date, pv.title)
+                views.setTextViewText(R.id.updated, footerStatus ?: "${pv.subtitle} · Stand $stand")
+                views.setTextViewText(R.id.total, String.format(Locale.US, "%.1f", pv.total))
+                views.setTextViewText(R.id.cost_line, "≈ " + Periods.euro(Periods.cost(storage, pv.total, pv.firstDay, pv.days)))
+                val pct = pv.changePct
+                if (pct == null) {
+                    views.setViewVisibility(R.id.compare_badge, View.GONE)
+                } else {
+                    val up = pct > 0
+                    views.setViewVisibility(R.id.compare_badge, View.VISIBLE)
+                    views.setTextViewText(R.id.compare_badge, (if (pct > 0) "+$pct" else "−${-pct}") + " % " + if (up) "↑" else "↓")
+                    views.setTextColor(R.id.compare_badge, context.getColor(if (up) R.color.bad else R.color.good))
+                    views.setInt(R.id.compare_badge, "setBackgroundResource", if (up) R.drawable.badge_bad else R.drawable.badge_good)
+                }
+            }
+        }
 
-        // Klicks
+        // --- Kostenkarte: heute und laufender Monat
+        if (showCost) {
+            val todayKwh = storage.consumption(today.toString())?.total
+            val monthKwh = Periods.monthSoFar(storage, today)
+            val ct = tariff.currentCt(Periods.yearKwhBefore(storage, today))
+            views.setTextViewText(R.id.cost_title, "Kosten (Schätzung, " + String.format(Locale.GERMANY, "%.2f", ct) + " ct/kWh" + (if (tariff.includeBaseFee) " + Pauschale)" else ")"))
+            views.setTextViewText(R.id.cost_today, todayKwh?.let { "≈ " + Periods.euro(Periods.cost(storage, it, today, 1)) } ?: "–")
+            views.setTextViewText(R.id.cost_month_label, Periods.monthLong(java.time.YearMonth.from(today)).substringBefore(" ") + " bisher")
+            views.setTextViewText(R.id.cost_month, "≈ " + Periods.euro(Periods.cost(storage, monthKwh, today.withDayOfMonth(1), today.dayOfMonth)))
+            views.setTextViewText(R.id.cost_kwh, Periods.kwh(monthKwh))
+            val m = Periods.month(storage, 0, today)
+            views.setTextViewText(R.id.cost_cmp, m.changePct?.let { (if (it > 0) "+$it" else "−${-it}") + " % zu " + m.legendLabel } ?: "")
+        }
+
+        // --- Klicks
         views.setOnClickPendingIntent(R.id.refresh, broadcast(context, id, LwpWidgetProvider.ACTION_REFRESH))
         views.setOnClickPendingIntent(R.id.updated, broadcast(context, id, LwpWidgetProvider.ACTION_REFRESH))
         views.setOnClickPendingIntent(R.id.prev, broadcast(context, id, LwpWidgetProvider.ACTION_PREV))
         views.setOnClickPendingIntent(R.id.next, broadcast(context, id, LwpWidgetProvider.ACTION_NEXT))
-        // Tippen aufs Widget öffnet die Comfort-Cloud-App (falls installiert)
+        // Tippen aufs Widget öffnet die Comfort-Cloud-App (falls installiert), sonst unsere App
         val ownApp = Intent(context, MainActivity::class.java)
         val comfortCloud = context.packageManager
             .getLaunchIntentForPackage(ComfortCloudClient.COMFORT_CLOUD_PACKAGE)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = PendingIntent.getActivity(context, 0, comfortCloud ?: ownApp, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        views.setOnClickPendingIntent(R.id.root, open)
+        views.setOnClickPendingIntent(R.id.fault_line, open)
+        // Kostenkarte öffnet unsere App (dort wird der Strompreis eingestellt)
         views.setOnClickPendingIntent(
-            R.id.root,
-            PendingIntent.getActivity(context, 0, comfortCloud ?: ownApp, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
+            R.id.cost_box,
+            PendingIntent.getActivity(context, 1, ownApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
         )
         return views
+    }
+
+    private val TABS = listOf(ViewMode.DAY to R.id.tab_day, ViewMode.WEEK to R.id.tab_week, ViewMode.MONTH to R.id.tab_month)
+
+    private fun viewIntent(context: Context, id: Int, mode: ViewMode): PendingIntent {
+        val intent = Intent(context, LwpWidgetProvider::class.java)
+            .setAction(LwpWidgetProvider.ACTION_VIEW)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(LwpWidgetProvider.EXTRA_VIEW, mode.name)
+        return PendingIntent.getBroadcast(
+            context, id * 10 + 7 + (mode.ordinal + 1) * 1_000_000, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private val OP_BUTTONS = listOf(
@@ -399,6 +611,8 @@ object WidgetRenderer {
             LwpWidgetProvider.ACTION_REFRESH -> 1
             LwpWidgetProvider.ACTION_PREV -> 2
             LwpWidgetProvider.ACTION_TOGGLE_FORCE -> 5
+            LwpWidgetProvider.ACTION_TANK_MINUS -> 8
+            LwpWidgetProvider.ACTION_TANK_PLUS -> 9
             else -> 3
         }
         return PendingIntent.getBroadcast(
@@ -489,8 +703,11 @@ object Refresher {
 
     fun run(context: Context, afterCommand: Boolean = false) {
         val storage = Storage(context)
-        val offsets = LwpWidgetProvider.widgetIds(context).map { storage.dayOffset(it) }.toSet() + 0 + 1
-        val ok = Repository.get(context).refresh(offsets) != null
+        val ids = LwpWidgetProvider.widgetIds(context)
+        val offsets = ids.filter { storage.viewMode(it) == ViewMode.DAY }.map { storage.dayOffset(it) }.toSet() + 0 + 1
+        // Monatsdaten: laufender Monat (Kosten) plus was Wochen-/Monatsansichten brauchen
+        val months = ids.flatMap { Periods.neededMonths(storage.viewMode(it), storage.dayOffset(it)) }.toSet()
+        val ok = Repository.get(context).refresh(offsets, months) != null
         // Ein Umschaltbefehl gilt als erledigt, sobald frische Daten da sind (oder nach 60 s)
         if (ok || afterCommand) {
             // nur abschließen, was schon gesendet wurde – eine laufende Auswahl bleibt stehen
@@ -499,6 +716,9 @@ object Refresher {
                 storage.pendingOperation = null
             }
             if (storage.forceSentSeq == storage.forceSeq) storage.forcePendingUntil = 0
+            if (storage.tankSentSeq == storage.tankSeq) storage.tankPendingUntil = 0
         }
+        // Benachrichtigungen und Urlaubsplan prüfen (auch ohne geöffnete App)
+        if (ok) runCatching { Watcher.check(context) }
     }
 }

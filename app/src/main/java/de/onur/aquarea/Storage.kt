@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import de.onur.aquarea.api.DailyStat
 import de.onur.aquarea.api.DayConsumption
+import de.onur.aquarea.api.PeriodConsumption
+import de.onur.aquarea.api.Tariff
 import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
 import de.onur.aquarea.api.Session
@@ -66,6 +69,92 @@ class Storage(context: Context) : SessionStore {
         editor.apply()
     }
 
+    /** Tageswerte eines Monats („2026-12“) oder Monatswerte eines Jahres („2026“). */
+    fun period(key: String): PeriodConsumption? =
+        prefs.getString(KEY_PERIOD + key, null)
+            ?.let { runCatching { json.decodeFromString<PeriodConsumption>(it) }.getOrNull() }
+
+    fun savePeriod(p: PeriodConsumption) {
+        val editor = prefs.edit().putString(KEY_PERIOD + p.key, json.encodeToString(p))
+        // reicht für 2 Jahre Monatsansicht samt Vorjahresvergleich
+        prefs.all.keys.filter { it.startsWith(KEY_PERIOD) && it.length > KEY_PERIOD.length + 4 }.sorted().dropLast(40).forEach { editor.remove(it) }
+        editor.apply()
+    }
+
+    // --- Strompreis
+
+    var tariff: Tariff
+        get() = prefs.getString("tariff", null)?.let { runCatching { json.decodeFromString<Tariff>(it) }.getOrNull() } ?: Tariff()
+        set(v) = prefs.edit().putString("tariff", json.encodeToString(v)).apply()
+
+    // --- Auswertung Außentemperatur gegen Verbrauch: ein Eintrag pro abgeschlossenem Tag
+
+    fun dailyStats(): List<DailyStat> =
+        prefs.getString("daily_stats", null)?.let { runCatching { json.decodeFromString<List<DailyStat>>(it) }.getOrNull() }.orEmpty()
+
+    fun putDailyStats(stats: Collection<DailyStat>) {
+        if (stats.isEmpty()) return
+        val map = dailyStats().associateBy { it.date }.toMutableMap()
+        for (s in stats) {
+            val old = map[s.date]
+            // eine bekannte Außentemperatur nicht durch „unbekannt“ überschreiben
+            map[s.date] = if (s.outdoorTemp == null && old?.outdoorTemp != null) s.copy(outdoorTemp = old.outdoorTemp) else s
+        }
+        val list = map.values.sortedBy { it.date }.takeLast(800)
+        prefs.edit().putString("daily_stats", json.encodeToString(list)).apply()
+    }
+
+    // --- Benachrichtigungen
+
+    var notifyFaults: Boolean
+        get() = prefs.getBoolean("notify_faults", true)
+        set(v) = prefs.edit().putBoolean("notify_faults", v).apply()
+    var notifyLimit: Boolean
+        get() = prefs.getBoolean("notify_limit", true)
+        set(v) = prefs.edit().putBoolean("notify_limit", v).apply()
+    var limitKwh: Float
+        get() = prefs.getFloat("limit_kwh", 35f)
+        set(v) = prefs.edit().putFloat("limit_kwh", v).apply()
+    /** Zuletzt gemeldete Störung (damit sie nur einmal kommt). */
+    var notifiedFault: String?
+        get() = prefs.getString("notified_fault", null)
+        set(v) = prefs.edit().putString("notified_fault", v).apply()
+    /** Tag (ISO), für den der Grenzwert schon gemeldet wurde. */
+    var notifiedLimitDate: String?
+        get() = prefs.getString("notified_limit", null)
+        set(v) = prefs.edit().putString("notified_limit", v).apply()
+
+    // --- Urlaubsplan: ab [holidayFrom] (00:00) Urlaubsmodus an, am Rückkehrtag [holidayBack] (00:00) wieder aus
+
+    var holidayFrom: String?
+        get() = prefs.getString("holiday_from", null)
+        set(v) = prefs.edit().putString("holiday_from", v).apply()
+    var holidayBack: String?
+        get() = prefs.getString("holiday_back", null)
+        set(v) = prefs.edit().putString("holiday_back", v).apply()
+    /** true, sobald die App den Urlaubsmodus für den Plan eingeschaltet hat. */
+    var holidayStarted: Boolean
+        get() = prefs.getBoolean("holiday_started", false)
+        set(v) = prefs.edit().putBoolean("holiday_started", v).apply()
+    var holidayNote: String?
+        get() = prefs.getString("holiday_note", null)
+        set(v) = prefs.edit().putString("holiday_note", v).apply()
+
+    // --- Warmwasser-Soll am Widget (entprellt wie die Betriebsart)
+
+    var tankPendingUntil: Long
+        get() = prefs.getLong("tank_pending", 0)
+        set(v) = prefs.edit().putLong("tank_pending", v).apply()
+    var tankPendingTarget: Int
+        get() = prefs.getInt("tank_target", 0)
+        set(v) = prefs.edit().putInt("tank_target", v).commit().let { }
+    var tankSeq: Long
+        get() = prefs.getLong("tank_seq", 0)
+        set(v) = prefs.edit().putLong("tank_seq", v).commit().let { }
+    var tankSentSeq: Long
+        get() = prefs.getLong("tank_sent_seq", -1)
+        set(v) = prefs.edit().putLong("tank_sent_seq", v).commit().let { }
+
     var lastError: String?
         get() = prefs.getString(KEY_ERROR, null)
         set(v) = prefs.edit().putString(KEY_ERROR, v).apply()
@@ -111,7 +200,12 @@ class Storage(context: Context) : SessionStore {
         get() = prefs.getString("pending_op", null)
         set(v) = prefs.edit().putString("pending_op", v).apply()
 
-    /** Wie viele Tage das Widget zurückblättert (0 = heute). */
+    /** Ansicht des Widgets: Tag, Woche oder Monat. */
+    fun viewMode(widgetId: Int): ViewMode =
+        runCatching { ViewMode.valueOf(prefs.getString("view_$widgetId", null) ?: "DAY") }.getOrDefault(ViewMode.DAY)
+    fun setViewMode(widgetId: Int, mode: ViewMode) = prefs.edit().putString("view_$widgetId", mode.name).putInt("offset_$widgetId", 0).apply()
+
+    /** Wie viele Tage (Wochen, Monate – je nach Ansicht) das Widget zurückblättert (0 = aktuell). */
     fun dayOffset(widgetId: Int) = prefs.getInt("offset_$widgetId", 0)
     fun setDayOffset(widgetId: Int, offset: Int) = prefs.edit().putInt("offset_$widgetId", offset).apply()
 
@@ -166,6 +260,7 @@ class Storage(context: Context) : SessionStore {
         const val KEY_PUMP = "pump"
         const val KEY_STATUS = "status"
         const val KEY_CONSUMPTION = "consumption_"
+        const val KEY_PERIOD = "period_"
         const val KEY_ERROR = "error"
         const val KEY_REFRESHED = "refreshed"
     }

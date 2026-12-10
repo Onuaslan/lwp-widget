@@ -6,7 +6,10 @@ import de.onur.aquarea.api.ComfortCloudClient
 import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
 import de.onur.aquarea.api.NeedsLoginException
+import de.onur.aquarea.api.DailyStat
+import de.onur.aquarea.api.TariffMode
 import java.time.LocalDate
+import java.time.YearMonth
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -55,7 +58,7 @@ class Repository private constructor(private val context: Context) {
      * Gestern wird nur so lange neu geladen, bis die Werte vollständig sind (siehe [DayConsumption.isFinal]).
      * Fehler werden gespeichert, damit das Widget sie anzeigen kann.
      */
-    fun refresh(days: Collection<Int> = listOf(0, 1)): HeatPumpStatus? {
+    fun refresh(days: Collection<Int> = listOf(0, 1), months: Collection<YearMonth> = emptyList()): HeatPumpStatus? {
         if (!storage.isLoggedIn) {
             storage.lastError = "Bitte in der App anmelden"
             return null
@@ -73,6 +76,7 @@ class Repository private constructor(private val context: Context) {
                     runCatching { client.dayConsumption(pump, date) }.getOrNull()?.let(storage::saveConsumption)
                 }
             }
+            refreshPeriods(pump, months)
             storage.lastRefresh = System.currentTimeMillis()
             storage.lastError = null
             status
@@ -86,6 +90,76 @@ class Repository private constructor(private val context: Context) {
             if (!interrupted) storage.lastError = e.message ?: e.javaClass.simpleName
             null
         }
+    }
+
+    /**
+     * Monatsdaten (Tageswerte) für Kosten, Wochen- und Monatsansicht. Der laufende Monat wird bei jedem
+     * Abruf neu geladen, vergangene nur, bis sie vollständig sind. Die Jahreswerte (für die automatische
+     * Preisstufe) höchstens alle 6 Stunden. Fehler hier stören den restlichen Abruf nicht.
+     */
+    private fun refreshPeriods(pump: HeatPump, extra: Collection<YearMonth>) {
+        val now = YearMonth.now()
+        for (m in (extra + now).toSortedSet()) {
+            if (m.isAfter(now)) continue
+            val cached = storage.period(m.toString())
+            if (m == now || cached?.isFinal() != true) {
+                runCatching { client.monthConsumption(pump, m) }.getOrNull()?.let(storage::savePeriod)
+            }
+        }
+        val year = storage.period(LocalDate.now().year.toString())
+        if (storage.tariff.mode == TariffMode.AUTO && (year == null || System.currentTimeMillis() - year.fetchedAt > 6 * 3600_000L)) {
+            runCatching { client.yearConsumption(pump, LocalDate.now().year) }.getOrNull()?.let(storage::savePeriod)
+        }
+        updateHistory()
+    }
+
+    /** Abgeschlossene Tage in die Auswertung Außentemperatur/Verbrauch übernehmen. */
+    fun updateHistory() {
+        val today = LocalDate.now()
+        val stats = mutableListOf<DailyStat>()
+        // aus den Monatsdaten der letzten 3 Monate
+        for (back in 0L..2L) {
+            val m = YearMonth.from(today).minusMonths(back)
+            storage.period(m.toString())?.items?.forEach { item ->
+                val date = m.atDay(item.index.coerceAtMost(m.lengthOfMonth()))
+                if (date.isBefore(today) && item.total > 0) {
+                    stats += DailyStat(date.toString(), item.heat, item.cool, item.hotWater, item.outdoorTemp)
+                }
+            }
+        }
+        // aus vollständigen Stundenwerten (liefern die Außentemperatur, falls die Monatswerte sie nicht haben)
+        for (back in 1L..13L) {
+            val date = today.minusDays(back)
+            val day = storage.consumption(date.toString())?.takeIf { it.isFinal() } ?: continue
+            val temps = day.hours.mapNotNull { it.outdoorTemp }
+            if (day.total > 0) stats += DailyStat(
+                date.toString(), day.hours.sumOf { it.heat }, day.hours.sumOf { it.cool }, day.hours.sumOf { it.hotWater },
+                temps.takeIf { it.size >= 12 }?.average(),
+            )
+        }
+        // pro Tag: Eintrag mit Temperatur bevorzugen
+        storage.putDailyStats(stats.groupBy { it.date }.map { (_, l) -> l.firstOrNull { it.outdoorTemp != null } ?: l.first() })
+    }
+
+    /**
+     * Für die Auswertung fehlende Tage (bis [daysBack] zurück) einzeln mit Stundenwerten laden, damit
+     * jeder Tag eine mittlere Außentemperatur hat. Langsam (ein Abruf pro Tag), daher nur auf Knopfdruck.
+     */
+    fun backfillHistory(daysBack: Int = 30, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
+        val pump = pump()
+        val have = storage.dailyStats().filter { it.outdoorTemp != null }.map { it.date }.toSet()
+        val missing = (1..daysBack).map { LocalDate.now().minusDays(it.toLong()) }.filter { it.toString() !in have }
+        val stats = mutableListOf<DailyStat>()
+        missing.forEachIndexed { i, date ->
+            onProgress(i + 1, missing.size)
+            val day = runCatching { client.dayConsumption(pump, date) }.getOrNull() ?: return@forEachIndexed
+            val temps = day.hours.mapNotNull { it.outdoorTemp }
+            if (day.total > 0) stats += DailyStat(
+                date.toString(), day.hours.sumOf { it.heat }, day.hours.sumOf { it.cool }, day.hours.sumOf { it.hotWater },
+                temps.takeIf { it.isNotEmpty() }?.average(),
+            )
+        }
+        storage.putDailyStats(stats)
     }
 
     /** Führt einen Steuerbefehl aus und lädt danach den Status neu. */
