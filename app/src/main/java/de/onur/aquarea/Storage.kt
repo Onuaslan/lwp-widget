@@ -51,16 +51,15 @@ class Storage(context: Context) : SessionStore {
     // --- Gerät & Cache
 
     var selectedPump: HeatPump?
-        get() = prefs.getString(KEY_PUMP, null)?.let { runCatching { json.decodeFromString<HeatPump>(it) }.getOrNull() }
+        get() = cached(KEY_PUMP) { json.decodeFromString<HeatPump>(it) }
         set(v) = prefs.edit().putString(KEY_PUMP, v?.let { json.encodeToString(it) }).apply()
 
     var status: HeatPumpStatus?
-        get() = prefs.getString(KEY_STATUS, null)?.let { runCatching { json.decodeFromString<HeatPumpStatus>(it) }.getOrNull() }
+        get() = cached(KEY_STATUS) { json.decodeFromString<HeatPumpStatus>(it) }
         set(v) = prefs.edit().putString(KEY_STATUS, v?.let { json.encodeToString(it) }).apply()
 
     fun consumption(date: String): DayConsumption? =
-        prefs.getString(KEY_CONSUMPTION + date, null)
-            ?.let { runCatching { json.decodeFromString<DayConsumption>(it) }.getOrNull() }
+        cached(KEY_CONSUMPTION + date) { json.decodeFromString<DayConsumption>(it) }
 
     fun saveConsumption(day: DayConsumption) {
         val editor = prefs.edit().putString(KEY_CONSUMPTION + day.date, json.encodeToString(day))
@@ -71,8 +70,7 @@ class Storage(context: Context) : SessionStore {
 
     /** Tageswerte eines Monats („2026-12“) oder Monatswerte eines Jahres („2026“). */
     fun period(key: String): PeriodConsumption? =
-        prefs.getString(KEY_PERIOD + key, null)
-            ?.let { runCatching { json.decodeFromString<PeriodConsumption>(it) }.getOrNull() }
+        cached(KEY_PERIOD + key) { json.decodeFromString<PeriodConsumption>(it) }
 
     fun savePeriod(p: PeriodConsumption) {
         val editor = prefs.edit().putString(KEY_PERIOD + p.key, json.encodeToString(p))
@@ -84,13 +82,13 @@ class Storage(context: Context) : SessionStore {
     // --- Strompreis
 
     var tariff: Tariff
-        get() = prefs.getString("tariff", null)?.let { runCatching { json.decodeFromString<Tariff>(it) }.getOrNull() } ?: Tariff()
+        get() = cached("tariff") { json.decodeFromString<Tariff>(it) } ?: Tariff()
         set(v) = prefs.edit().putString("tariff", json.encodeToString(v)).apply()
 
     // --- Auswertung Außentemperatur gegen Verbrauch: ein Eintrag pro abgeschlossenem Tag
 
     fun dailyStats(): List<DailyStat> =
-        prefs.getString("daily_stats", null)?.let { runCatching { json.decodeFromString<List<DailyStat>>(it) }.getOrNull() }.orEmpty()
+        cached("daily_stats") { json.decodeFromString<List<DailyStat>>(it) }.orEmpty()
 
     fun putDailyStats(stats: Collection<DailyStat>) {
         if (stats.isEmpty()) return
@@ -213,6 +211,20 @@ class Storage(context: Context) : SessionStore {
         prefs.edit().clear().apply()
     }
 
+    /**
+     * Gespeichertes JSON nur einmal entschlüsseln: Das Widget liest beim Zeichnen dieselben Werte
+     * hundertfach (jeder Tag der Woche/des Monats, jede Widget-Größe). Ändert sich der gespeicherte Text,
+     * wird neu gelesen.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> cached(key: String, decode: (String) -> T): T? {
+        val raw = prefs.getString(key, null) ?: return null
+        DECODED[key]?.let { (text, value) -> if (text === raw || text == raw) return value as T? }
+        val value = runCatching { decode(raw) }.getOrNull()
+        DECODED[key] = raw to value
+        return value
+    }
+
     // --- Verschlüsselung
 
     private fun putSecret(key: String, value: String?) {
@@ -252,6 +264,7 @@ class Storage(context: Context) : SessionStore {
     }
 
     private companion object {
+        val DECODED = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Any?>>()
         const val KEY_ALIAS = "aquarea_widget_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val KEY_EMAIL = "email"

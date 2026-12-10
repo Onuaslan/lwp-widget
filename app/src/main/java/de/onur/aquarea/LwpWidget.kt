@@ -200,10 +200,12 @@ class LwpWidgetProvider : AppWidgetProvider() {
         Thread {
             try {
                 Thread.sleep(DEBOUNCE_MS)
-                if (isLatest()) send()
+                if (isLatest()) {
+                    send()
+                    LwpWidgetProvider.renderAll(context)
+                }
             } catch (_: InterruptedException) {
             } finally {
-                LwpWidgetProvider.renderAll(context)
                 result.finish()
             }
         }.start()
@@ -585,29 +587,41 @@ object WidgetRenderer {
         views.setOnClickPendingIntent(R.id.prev, broadcast(context, id, LwpWidgetProvider.ACTION_PREV))
         views.setOnClickPendingIntent(R.id.next, broadcast(context, id, LwpWidgetProvider.ACTION_NEXT))
         // Tippen aufs Widget öffnet die Comfort-Cloud-App (falls installiert), sonst unsere App
-        val ownApp = Intent(context, MainActivity::class.java)
-        val comfortCloud = context.packageManager
-            .getLaunchIntentForPackage(ComfortCloudClient.COMFORT_CLOUD_PACKAGE)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val open = PendingIntent.getActivity(context, 0, comfortCloud ?: ownApp, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = cachedPi("open") {
+            val comfortCloud = context.packageManager
+                .getLaunchIntentForPackage(ComfortCloudClient.COMFORT_CLOUD_PACKAGE)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            PendingIntent.getActivity(context, 0, comfortCloud ?: Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
         views.setOnClickPendingIntent(R.id.root, open)
         views.setOnClickPendingIntent(R.id.fault_line, open)
         // Kostenkarte öffnet unsere App (dort wird der Strompreis eingestellt)
-        views.setOnClickPendingIntent(
-            R.id.cost_box,
-            PendingIntent.getActivity(context, 1, ownApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
-        )
+        views.setOnClickPendingIntent(R.id.cost_box, cachedPi("own") {
+            PendingIntent.getActivity(
+                context, 1, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        })
         return views
+    }
+
+    /**
+     * PendingIntents nur einmal anlegen: Jedes Anlegen ist ein Aufruf beim System, und pro Zeichnen
+     * (jede Widget-Größe) brauchte es rund 15 davon. Das hat jedes Tippen spürbar gebremst.
+     */
+    private val piCache = java.util.concurrent.ConcurrentHashMap<String, PendingIntent>()
+
+    private fun cachedPi(key: String, create: () -> PendingIntent): PendingIntent = piCache.getOrPut(key, create)
     }
 
     private val TABS = listOf(ViewMode.DAY to R.id.tab_day, ViewMode.WEEK to R.id.tab_week, ViewMode.MONTH to R.id.tab_month)
 
-    private fun viewIntent(context: Context, id: Int, mode: ViewMode): PendingIntent {
+    private fun viewIntent(context: Context, id: Int, mode: ViewMode): PendingIntent = cachedPi("v|$id|$mode") {
         val intent = Intent(context, LwpWidgetProvider::class.java)
             .setAction(LwpWidgetProvider.ACTION_VIEW)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             .putExtra(LwpWidgetProvider.EXTRA_VIEW, mode.name)
-        return PendingIntent.getBroadcast(
+        PendingIntent.getBroadcast(
             context, id * 10 + 7 + (mode.ordinal + 1) * 1_000_000, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -621,18 +635,18 @@ object WidgetRenderer {
         Operation.WATER to R.id.op_water,
     )
 
-    private fun selectOp(context: Context, id: Int, op: Operation): PendingIntent {
+    private fun selectOp(context: Context, id: Int, op: Operation): PendingIntent = cachedPi("o|$id|$op") {
         val intent = Intent(context, LwpWidgetProvider::class.java)
             .setAction(LwpWidgetProvider.ACTION_SELECT_OP)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             .putExtra(LwpWidgetProvider.EXTRA_OP, op.name)
-        return PendingIntent.getBroadcast(
+        PendingIntent.getBroadcast(
             context, id * 10 + 6 + op.ordinal * 100_000, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
-    private fun broadcast(context: Context, id: Int, action: String): PendingIntent {
+    private fun broadcast(context: Context, id: Int, action: String): PendingIntent = cachedPi("b|$id|$action") {
         val intent = Intent(context, LwpWidgetProvider::class.java)
             .setAction(action)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -644,7 +658,7 @@ object WidgetRenderer {
             LwpWidgetProvider.ACTION_TANK_PLUS -> 9
             else -> 3
         }
-        return PendingIntent.getBroadcast(
+        PendingIntent.getBroadcast(
             context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
