@@ -379,24 +379,24 @@ object WidgetRenderer {
         val detail = when {
             faults.isNotEmpty() -> "Fehler " + faults.joinToString(", ")
             status == null -> ""
-            activity == Activity.DEFROST -> "Außengerät enteisen"
-            activity == Activity.HOT_WATER -> "Speicher wird geheizt"
-            activity == Activity.HEATING -> "Raumheizung läuft"
-            activity == Activity.COOLING -> "Räume werden gekühlt"
-            activity == Activity.OFF -> "Wärmepumpe ist aus"
-            else -> "Wartet, nichts zu tun"
+            activity == Activity.DEFROST -> "Enteisung läuft"
+            activity == Activity.HOT_WATER -> "WW wird geheizt"
+            activity == Activity.HEATING -> "Heizung läuft"
+            activity == Activity.COOLING -> "Kühlung läuft"
+            activity == Activity.OFF -> "Anlage ist aus"
+            else -> "Bereit, wartet"
         }
         val second = when {
-            faults.isNotEmpty() -> "Tippen: Comfort Cloud"
-            activity == Activity.DEFROST -> "Heizen pausiert kurz"
-            activity == Activity.HOT_WATER -> tankNow?.let { t -> "Ist ${t.temperatureNow ?: "–"} °C → Soll ${t.heatSet ?: "–"} °C" } ?: ""
+            faults.isNotEmpty() -> "Tippen → App"
+            activity == Activity.DEFROST -> "Heizen pausiert"
+            activity == Activity.HOT_WATER -> tankNow?.let { t -> "WW ${t.temperatureNow ?: "–"} → ${t.heatSet ?: "–"} °C" } ?: ""
             else -> tankNow?.let { t -> t.heatSet?.let { "WW Soll $it °C" + if (t.on) "" else " (aus)" } } ?: ""
         }
         val extras = status?.let { st ->
             listOfNotNull(
                 st.quietMode.takeIf { it > 0 }?.let { "Leise $it" },
                 st.powerful.takeIf { it > 0 }?.let { "Powerful" },
-                "Notbetrieb WW".takeIf { st.forceHotWater },
+                "Notbetr. WW".takeIf { st.forceHotWater },
                 "Heizstab".takeIf { st.forceHeater },
                 "Urlaub".takeIf { st.holidayTimer },
             ).joinToString(" · ")
@@ -464,7 +464,7 @@ object WidgetRenderer {
             }
             Layout.SPLIT -> {
                 val middle = heightDp - 113
-                val left = f * (48 + 92) + 6
+                val left = f * (48 + 92 + 28) + 6
                 showCost = middle - left - 85 * f >= 0
                 chartWidthDp = ((widthDp - 24 - 8) * 0.54f).roundToInt()
                 chartHeightDp = (middle - 27 * f - 4).roundToInt()
