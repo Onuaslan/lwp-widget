@@ -154,11 +154,12 @@ object ChartRenderer {
         return bmp
     }
 
-    /** Temperaturskala: auf 5 °C gerundet, mindestens 10 °C Spanne. */
+    /** Temperaturskala: auf 5 °C gerundet, mindestens 15 °C Spanne. */
     internal fun tempScale(values: List<Double>): Pair<Double, Double> {
-        var lo = kotlin.math.floor(values.min() / 5) * 5
-        var hi = ceil(values.max() / 5) * 5
-        if (hi - lo < 10) { val mid = (lo + hi) / 2; lo = kotlin.math.floor((mid - 5) / 5) * 5; hi = lo + 10 }
+        // etwas Luft oben/unten und mindestens 15 °C Spanne, damit die Linie nicht übertrieben steil wirkt
+        var lo = kotlin.math.floor((values.min() - 2) / 5) * 5
+        var hi = ceil((values.max() + 2) / 5) * 5
+        if (hi - lo < 15) { val mid = (lo + hi) / 2; lo = kotlin.math.floor((mid - 7.5) / 5) * 5; hi = lo + 15 }
         return lo to hi
     }
 
