@@ -612,7 +612,6 @@ object WidgetRenderer {
     private val piCache = java.util.concurrent.ConcurrentHashMap<String, PendingIntent>()
 
     private fun cachedPi(key: String, create: () -> PendingIntent): PendingIntent = piCache.getOrPut(key, create)
-    }
 
     private val TABS = listOf(ViewMode.DAY to R.id.tab_day, ViewMode.WEEK to R.id.tab_week, ViewMode.MONTH to R.id.tab_month)
 
