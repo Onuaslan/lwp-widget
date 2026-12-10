@@ -13,13 +13,19 @@
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:layout_marginTop="4dp" android:baselineAligned="false">
 <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="0.46" android:orientation="vertical">
-<LinearLayout android:id="@+id/live_box" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/live_bg" android:paddingStart="7dp" android:paddingTop="3dp" android:paddingEnd="5dp" android:paddingBottom="3dp">
-<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Außen " android:textColor="@color/text_secondary" android:textSize="10sp" />
-<TextView android:id="@+id/outdoor" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_outdoor" android:textSize="13sp" android:textStyle="bold" />
-<TextView android:id="@+id/flow_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text=" VL " android:textColor="@color/text_secondary" android:textSize="10sp" />
-<TextView android:id="@+id/flow" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_flow" android:textSize="13sp" android:textStyle="bold" />
-<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text=" WW " android:textColor="@color/text_secondary" android:textSize="10sp" />
-<TextView android:id="@+id/tank_temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_tank" android:textSize="13sp" android:textStyle="bold" />
+<LinearLayout android:id="@+id/live_box" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:baselineAligned="false" android:background="@drawable/live_bg" android:paddingStart="3dp" android:paddingTop="2dp" android:paddingEnd="3dp" android:paddingBottom="3dp">
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Außen" android:textColor="@color/text_secondary" android:textSize="9sp" android:layout_gravity="center_horizontal" />
+<TextView android:id="@+id/outdoor" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_outdoor" android:textSize="12sp" android:textStyle="bold" android:layout_gravity="center_horizontal" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+<TextView android:id="@+id/flow_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Vorlauf" android:textColor="@color/text_secondary" android:textSize="9sp" android:layout_gravity="center_horizontal" />
+<TextView android:id="@+id/flow" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_flow" android:textSize="12sp" android:textStyle="bold" android:layout_gravity="center_horizontal" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="WW" android:textColor="@color/text_secondary" android:textSize="9sp" android:layout_gravity="center_horizontal" />
+<TextView android:id="@+id/tank_temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_tank" android:textSize="12sp" android:textStyle="bold" android:layout_gravity="center_horizontal" />
+</LinearLayout>
 </LinearLayout>
 <LinearLayout android:id="@+id/status_box" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="3dp" android:background="@drawable/card_bg" android:paddingStart="7dp" android:paddingTop="4dp" android:paddingEnd="7dp" android:paddingBottom="5dp">
 <TextView android:id="@+id/status_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Status" android:textColor="@color/text_secondary" android:textSize="10sp" android:visibility="gone" />
