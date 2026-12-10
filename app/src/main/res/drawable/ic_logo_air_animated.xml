@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_logo_air_vector">
+    <target android:name="air_top" android:animation="@animator/air_draw_top" />
+    <target android:name="air_mid" android:animation="@animator/air_draw_mid" />
+    <target android:name="air_low" android:animation="@animator/air_draw_low" />
+</animated-vector>

@@ -30,6 +30,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.math.abs
+import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -303,6 +304,7 @@ class ComfortCloudClient(
         pump: HeatPump,
         date: LocalDate = LocalDate.now(),
         zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis(),
     ): DayConsumption {
         val offset = zone.rules.getOffset(date.atStartOfDay()).totalSeconds
         val tz = "%s%02d:%02d".format(if (offset < 0) "-" else "+", abs(offset) / 3600, (abs(offset) % 3600) / 60)
@@ -312,7 +314,7 @@ class ComfortCloudClient(
             put("date", date.format(DateTimeFormatter.BASIC_ISO_DATE))
             put("osTimezone", tz)
         })
-        return parseDayConsumption(date, json.jsonObject)
+        return parseDayConsumption(date, json.jsonObject).copy(fetchedAt = nowMillis)
     }
 
     internal fun parseDayConsumption(date: LocalDate, response: JsonObject): DayConsumption {
@@ -337,6 +339,57 @@ class ComfortCloudClient(
         }
         val byHour = hours.associateBy { it.hour }
         return DayConsumption(date.toString(), (0..23).map { byHour[it] ?: HourConsumption(it) })
+    }
+
+    /** Tageswerte eines Monats (wie Comfort-Cloud-Monitor „Monat“), aioaquarea: dataMode 1, Datum JJJJMM01. */
+    fun monthConsumption(pump: HeatPump, month: YearMonth, zone: ZoneId = ZoneId.systemDefault(), nowMillis: Long = System.currentTimeMillis()): PeriodConsumption {
+        val json = transfer("/remote/v1/api/consumption", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("dataMode", 1)
+            put("date", month.atDay(1).format(DateTimeFormatter.BASIC_ISO_DATE))
+            put("osTimezone", tzString(zone, month.atDay(1)))
+        })
+        return parsePeriod(month.toString(), json.jsonObject, month = true).copy(fetchedAt = nowMillis)
+    }
+
+    /** Monatswerte eines Jahres (Comfort-Cloud-Monitor „Jahr“), dataMode 2, Datum JJJJ0101. */
+    fun yearConsumption(pump: HeatPump, year: Int, zone: ZoneId = ZoneId.systemDefault(), nowMillis: Long = System.currentTimeMillis()): PeriodConsumption {
+        val first = LocalDate.of(year, 1, 1)
+        val json = transfer("/remote/v1/api/consumption", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("dataMode", 2)
+            put("date", first.format(DateTimeFormatter.BASIC_ISO_DATE))
+            put("osTimezone", tzString(zone, first))
+        })
+        return parsePeriod(year.toString(), json.jsonObject, month = false).copy(fetchedAt = nowMillis)
+    }
+
+    private fun tzString(zone: ZoneId, date: LocalDate): String {
+        val offset = zone.rules.getOffset(date.atStartOfDay()).totalSeconds
+        return "%s%02d:%02d".format(if (offset < 0) "-" else "+", abs(offset) / 3600, (abs(offset) % 3600) / 60)
+    }
+
+    /** dataTime ist bei Monat „JJJJMMTT“, bei Jahr „JJJJMM“; fehlt es, zählt die Position (ab 1). */
+    internal fun parsePeriod(key: String, response: JsonObject, month: Boolean): PeriodConsumption {
+        val list = (response["historyDataList"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val items = list.mapIndexedNotNull { i, item ->
+            val digits = item.str("dataTime")?.filter { it.isDigit() }.orEmpty()
+            val index = when {
+                month && digits.length >= 8 -> digits.substring(6, 8).toIntOrNull()
+                !month && digits.length >= 6 -> digits.substring(4, 6).toIntOrNull()
+                digits.length in 1..2 -> digits.toIntOrNull()
+                else -> null
+            } ?: (i + 1)
+            if (index !in 1..(if (month) 31 else 12)) return@mapIndexedNotNull null
+            PeriodItem(
+                index = index,
+                heat = item.dbl("heatConsumption"),
+                cool = item.dbl("coolConsumption"),
+                hotWater = item.dbl("tankConsumption"),
+                outdoorTemp = (item["outdoorTemp"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.takeIf { it in -60.0..60.0 },
+            )
+        }.distinctBy { it.index }.sortedBy { it.index }
+        return PeriodConsumption(key, items)
     }
 
     /** Ganze Wärmepumpe ein- oder ausschalten. */
@@ -432,6 +485,47 @@ class ComfortCloudClient(
         transfer("/remote/v1/api/devices", "POST", buildJsonObject {
             put("gwid", pump.guid)
             put("forceDHW", if (on) 1 else 0)
+        })
+    }
+
+    /** Leise-Modus: 0 = aus, 1–3 = Stufe (aioaquarea `set_quiet_mode`). */
+    fun setQuietMode(pump: HeatPump, level: Int) {
+        require(level in 0..3) { "Leise-Stufe 0–3" }
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("quietMode", level)
+        })
+    }
+
+    /** Powerful für 30/60/90 Minuten oder aus (aioaquarea `set_powerful_time`). */
+    fun setPowerful(pump: HeatPump, time: PowerfulTime) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("powerfulRequest", time.apiValue)
+        })
+    }
+
+    /** Zusatzheizstab erzwingen ein/aus (aioaquarea `set_force_heater`). */
+    fun setForceHeater(pump: HeatPump, on: Boolean) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("forceHeater", if (on) 1 else 0)
+        })
+    }
+
+    /** Urlaubsmodus ein/aus (aioaquarea `set_holiday_timer`). */
+    fun setHolidayTimer(pump: HeatPump, on: Boolean) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("holidayTimer", if (on) 1 else 0)
+        })
+    }
+
+    /** Abtauen sofort anfordern (aioaquarea `request_defrost`). */
+    fun requestDefrost(pump: HeatPump) {
+        transfer("/remote/v1/api/devices", "POST", buildJsonObject {
+            put("gwid", pump.guid)
+            put("forcedefrost", 1)
         })
     }
 
@@ -623,6 +717,10 @@ class ComfortCloudClient(
             zones = zones,
             tank = tank,
             forceHotWater = s.int("forceDHW") == 1,
+            quietMode = s.int("quietMode")?.coerceIn(0, 3) ?: 0,
+            powerful = s.int("powerful")?.coerceIn(0, 3) ?: 0,
+            forceHeater = s.int("forceHeater") == 1,
+            holidayTimer = s.int("holidayTimer") == 1,
             faults = (s["faultStatus"] as? JsonArray).orEmpty().mapNotNull { f ->
                 (f as? JsonObject)?.let { listOfNotNull(it.str("errorCode"), it.str("errorMessage")).joinToString(" ") }
             }.filter { it.isNotBlank() },
