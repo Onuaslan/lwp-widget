@@ -357,7 +357,7 @@ object WidgetRenderer {
         // Lange Wörter („Warmwasser“) etwas kleiner, damit sie ganz hineinpassen
         val bigSp = when (layout) {
             Layout.PORTRAIT -> 20f
-            Layout.SPLIT -> 17f
+            Layout.SPLIT -> 20f
             Layout.COMPACT -> 13f
         }
         views.setTextViewTextSize(R.id.activity, android.util.TypedValue.COMPLEX_UNIT_SP, if (activityText.length > 7 && layout != Layout.COMPACT) bigSp * 0.78f else bigSp)
@@ -464,8 +464,8 @@ object WidgetRenderer {
             }
             Layout.SPLIT -> {
                 val middle = heightDp - 113
-                val left = f * (48 + 92 + 28) + 6
-                showCost = middle - left - 85 * f >= 0
+                // wie die freigegebene Vorschau: links nur Werte + großes Statusfeld, Kosten stehen in der Fußzeile
+                showCost = false
                 chartWidthDp = ((widthDp - 24 - 8) * 0.54f).roundToInt()
                 chartHeightDp = (middle - 27 * f - 4).roundToInt()
             }

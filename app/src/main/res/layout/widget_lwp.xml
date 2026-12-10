@@ -13,16 +13,16 @@
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:layout_marginTop="6dp">
 <LinearLayout android:id="@+id/live_box" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:baselineAligned="false" android:background="@drawable/live_bg" android:paddingStart="10dp" android:paddingTop="4dp" android:paddingEnd="10dp" android:paddingBottom="5dp">
-<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Außen" android:textColor="@color/text_secondary" android:textSize="11sp" />
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginEnd="4dp">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Außen" android:textColor="@color/text_secondary" android:textSize="11sp" android:ellipsize="end" />
 <TextView android:id="@+id/outdoor" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_outdoor" android:textSize="17sp" android:textStyle="bold" />
 </LinearLayout>
-<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-<TextView android:id="@+id/flow_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Vorlauf" android:textColor="@color/text_secondary" android:textSize="11sp" />
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginEnd="4dp">
+<TextView android:id="@+id/flow_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="Vorlauf" android:textColor="@color/text_secondary" android:textSize="11sp" android:ellipsize="end" />
 <TextView android:id="@+id/flow" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_flow" android:textSize="17sp" android:textStyle="bold" />
 </LinearLayout>
 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="WW" android:textColor="@color/text_secondary" android:textSize="11sp" />
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="WW" android:textColor="@color/text_secondary" android:textSize="11sp" android:ellipsize="end" />
 <TextView android:id="@+id/tank_temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="–" android:textColor="@color/val_tank" android:textSize="17sp" android:textStyle="bold" />
 </LinearLayout>
 </LinearLayout>
