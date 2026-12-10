@@ -10,7 +10,7 @@
     <color name="hot_water">#FFFF7A6B</color>
     <color name="heat">#FFFFB347</color>
     <color name="cool">#FF5AB8FF</color>
-    <color name="defrost">#FFBFE9FF</color>
+    <color name="defrost">#FF3FD6C6</color>
     <color name="idle">#FF8FB3B8</color>
     <color name="splash_bg">#FF163239</color>
     <color name="widget_top">#FF1C3F47</color>
@@ -19,9 +19,4 @@
     <color name="val_flow">#FFFFB36B</color>
     <color name="val_tank">#FFFF8F7A</color>
     <color name="val_total">#FFFFC14D</color>
-    <color name="val_cost">#FFD7F0C8</color>
-    <color name="fault_text">#FFFFC2B8</color>
-    <color name="pending">#FFFFD27A</color>
-    <color name="good">#FF9FF0B4</color>
-    <color name="bad">#FFFFB3A8</color>
 </resources>

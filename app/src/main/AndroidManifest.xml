@@ -6,8 +6,6 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- damit die 15-Minuten-Aktualisierung einen Neustart übersteht -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Meldungen bei Störung, hohem Tagesverbrauch und zum Urlaubsplan -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Version der installierten Comfort-Cloud-App auslesen (Panasonic verlangt eine aktuelle Version im Header) -->
     <queries>
