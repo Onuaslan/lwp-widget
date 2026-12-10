@@ -410,7 +410,7 @@ object WidgetRenderer {
             val tankPending = storage.tankPendingUntil > System.currentTimeMillis()
             val tankSending = tankPending && storage.tankSentSeq == storage.tankSeq
             val set = if (tankPending) storage.tankPendingTarget else tank.heatSet
-            views.setTextViewText(R.id.tank_set, (set?.let { "$it$unit" } ?: "–") + if (tankPending) " …" else "")
+            views.setTextViewText(R.id.tank_set, (set?.let { "$it$unit" } ?: "–") + if (tankPending && layout == Layout.PORTRAIT) " …" else "")
             views.setTextColor(R.id.tank_set, context.getColor(if (tankPending) R.color.pending else R.color.text_primary))
             views.setTextViewText(R.id.tank_ist, tank.temperatureNow?.let { "Ist $it °C" } ?: "")
             views.setTextViewText(
