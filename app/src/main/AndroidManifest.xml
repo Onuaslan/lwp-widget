@@ -42,6 +42,16 @@
                 android:resource="@xml/lwp_widget_info" />
         </receiver>
 
+        <!-- PV-Werte aus der PV-App (isolar-widget) für „PV-Überschuss → Warmwasser“ -->
+        <receiver
+            android:name=".PvUpdateReceiver"
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="de.onur.aquarea.PV_UPDATE" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".RefreshJob"
             android:exported="false"

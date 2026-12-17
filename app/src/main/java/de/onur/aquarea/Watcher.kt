@@ -53,6 +53,9 @@ object Watcher {
         }
 
         runHolidayPlan(context, repo)
+
+        // PV-Überschuss → Warmwasser: z. B. bei 55 °C zurückschalten, auch wenn gerade keine PV-Werte kommen
+        runCatching { PvSurplus.evaluate(context) }
     }
 
     private fun runHolidayPlan(context: Context, repo: Repository) {
