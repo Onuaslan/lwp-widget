@@ -341,7 +341,7 @@ object WidgetRenderer {
         // (Kompakt „3°“, Querformat „3°C“, Hochformat „3 °C“, damit alles in die Zeile passt)
         val unit = when (layout) {
             Layout.COMPACT -> "°"
-            Layout.SPLIT -> "°C"
+            Layout.SPLIT -> "°"
             Layout.PORTRAIT -> " °C"
         }
         views.setTextViewText(R.id.outdoor, status?.outdoorTemperature?.let { "$it$unit" } ?: "–")
@@ -351,7 +351,7 @@ object WidgetRenderer {
         val tankNow = status?.tank
         val activityText = when {
             faults.isNotEmpty() -> "Störung"
-            activity == Activity.HOT_WATER && layout == Layout.COMPACT -> "WW"
+            activity == Activity.HOT_WATER && layout != Layout.PORTRAIT -> "WW"
             else -> activity?.label ?: "–"
         }
         // Lange Wörter („Warmwasser“) etwas kleiner, damit sie ganz hineinpassen

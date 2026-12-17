@@ -18,13 +18,13 @@ import java.io.File
  */
 object ChartFiles {
     fun uri(context: Context, day: DayConsumption?, w: Int, h: Int, scale: Float, currentHour: Int?): Uri =
-        file(context, listOf("v2", day?.date, day?.hours?.hashCode(), w, h, scale, currentHour).hashCode()) {
+        file(context, listOf("v3", day?.date, day?.hours?.hashCode(), w, h, scale, currentHour).hashCode()) {
             ChartRenderer.render(day, w, h, scale, currentHour)
         }
 
     /** Wochen-/Monatsdiagramm. */
     fun barsUri(context: Context, bars: List<Bar>, w: Int, h: Int, scale: Float): Uri =
-        file(context, listOf("b1", bars.hashCode(), w, h, scale).hashCode()) {
+        file(context, listOf("b2", bars.hashCode(), w, h, scale).hashCode()) {
             ChartRenderer.renderBars(bars, w, h, scale)
         }
 
