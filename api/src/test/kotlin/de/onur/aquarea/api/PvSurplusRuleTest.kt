@@ -42,17 +42,17 @@ class PvSurplusRuleTest {
 
     @Test
     fun noStartWhenDisabledTankWarmSurplusLowOrDataOld() {
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(Settings(), status(45), pv(-2000.0), null, 0, now))
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, status(52), pv(-2000.0), null, 0, now))
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, status(45), pv(-1000.0), null, 0, now))
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, status(45), pv(-2000.0, time = now - 3_600_000), null, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(Settings(), status(45), pv(-2000.0), null, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, status(52), pv(-2000.0), null, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, status(45), pv(-1000.0), null, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, status(45), pv(-2000.0, time = now - 3_600_000), null, 0, now))
         // Pause nach dem letzten Lauf
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, status(45), pv(-2000.0), null, now - 60_000, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, status(45), pv(-2000.0), null, now - 60_000, now))
     }
 
     @Test
     fun batteryChargeCountsOnlyWhenNearlyFull() {
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, status(45), pv(-500.0, battery = 2000.0, soc = 60.0), null, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, status(45), pv(-500.0, battery = 2000.0, soc = 60.0), null, 0, now))
         assertIs<Decision.Start>(PvSurplusRule.decide(on, status(45), pv(-500.0, battery = 2000.0, soc = 95.0), null, 0, now))
     }
 
@@ -68,12 +68,12 @@ class PvSurplusRuleTest {
     fun stopsOnGridDrawOnlyAfterMinRun() {
         val young = run.copy(startedAt = now - 5 * 60_000)
         val st = status(50, Operation.HEAT_AND_WATER)
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, st, pv(1500.0), young, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, st, pv(1500.0), young, 0, now))
         assertIs<Decision.Stop>(PvSurplusRule.decide(on, st, pv(1500.0), run, 0, now))
         // Batterie-Entladung zählt auch als Bezug
         assertIs<Decision.Stop>(PvSurplusRule.decide(on, st, pv(0.0, battery = -1200.0), run, 0, now))
         // Pumpe läuft mit Rest-Überschuss: weiter
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, st, pv(100.0), run, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, st, pv(100.0), run, 0, now))
     }
 
     @Test
@@ -82,11 +82,34 @@ class PvSurplusRuleTest {
         assertIs<Decision.Abandon>(d)
         // kurz nach dem Start meldet die Pumpe noch die alte Betriebsart: kein Handeingriff
         val young = run.copy(startedAt = now - 60_000)
-        assertEquals(Decision.Nothing, PvSurplusRule.decide(on, status(50, Operation.HEAT), pv(-2000.0), young, 0, now))
+        assertIs<Decision.Nothing>(PvSurplusRule.decide(on, status(50, Operation.HEAT), pv(-2000.0), young, 0, now))
     }
 
     @Test
     fun disablingDuringRunRestores() {
         assertIs<Decision.Stop>(PvSurplusRule.decide(Settings(), status(50, Operation.HEAT_AND_WATER), pv(-2000.0), run, 0, now))
+    }
+
+    private fun why(s: Settings, st: HeatPumpStatus?, p: PvReading?, r: Run? = null, stop: Long = 0) =
+        (PvSurplusRule.decide(s, st, p, r, stop, now) as Decision.Nothing).reason
+
+    @Test
+    fun nothingSaysWhy() {
+        assertEquals("Automatik in WP Control ist aus", why(Settings(), status(45), pv(-2000.0)))
+        assertEquals("Überschuss zu klein: 1000 W (Start ab 1500 W)", why(on, status(45), pv(-1000.0)))
+        assertEquals("Überschuss zu klein: 0 W (Start ab 1500 W)", why(on, status(45), pv(500.0)))
+        assertEquals("Speicher mit 52 °C noch warm genug (Start bis 50 °C)", why(on, status(52), pv(-2000.0)))
+        assertEquals("Pause nach dem letzten Lauf, noch 12 min", why(on, status(45), pv(-2000.0), stop = now - 18 * 60_000))
+        assertEquals("Wärmepumpe ist ausgeschaltet", why(on, status(45).copy(on = false), pv(-2000.0)))
+        assertEquals("Kein Status von der Wärmepumpe", why(on, null, pv(-2000.0)))
+        assertEquals(
+            "Warmwasser läuft seit 5 min, Mindestlaufzeit 20 min",
+            why(on, status(50, Operation.HEAT_AND_WATER), pv(500.0), run.copy(startedAt = now - 5 * 60_000)),
+        )
+    }
+
+    @Test
+    fun startsExactlyAtThresholds() {
+        assertIs<Decision.Start>(PvSurplusRule.decide(on, status(50), pv(-1500.0), null, now - 30 * 60_000, now))
     }
 }

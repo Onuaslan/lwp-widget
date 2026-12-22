@@ -49,6 +49,8 @@
             tools:ignore="ExportedReceiver">
             <intent-filter>
                 <action android:name="de.onur.aquarea.PV_UPDATE" />
+                <!-- Livetest der PV-App: nur prüfen und antworten, nichts schalten -->
+                <action android:name="de.onur.aquarea.PV_TEST" />
             </intent-filter>
         </receiver>
 

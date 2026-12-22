@@ -656,7 +656,7 @@ class MainActivity : Activity() {
                 val ageMin = (System.currentTimeMillis() - pv.time) / 60_000
                 val surplus = de.onur.aquarea.api.PvSurplusRule.available(s, pv).toInt()
                 val draw = de.onur.aquarea.api.PvSurplusRule.draw(pv).toInt()
-                (if (surplus > 0) "Überschuss $surplus W" else "Bezug $draw W") + " · vor $ageMin min"
+                (if (pv.test) "TEST: " else "") + (if (surplus > 0) "Überschuss $surplus W" else "Bezug $draw W") + " · vor $ageMin min"
             }
         }
         card.addView(text(info, secondary = true, small = true))

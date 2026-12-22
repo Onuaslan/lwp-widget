@@ -46,6 +46,8 @@ object PvSurplusRule {
         val pvW: Double? = null,
         /** Zeitpunkt der Messung (Unix-ms). */
         val time: Long,
+        /** Testwerte aus dem Livetest der PV-App, keine Messung. */
+        val test: Boolean = false,
     )
 
     /** Was die Automatik gerade geschaltet hat (null = nichts aktiv). */
@@ -60,7 +62,8 @@ object PvSurplusRule {
     )
 
     sealed class Decision {
-        object Nothing : Decision()
+        /** Nichts zu schalten; [reason] erklärt es im Livetest der PV-App. */
+        data class Nothing(val reason: String) : Decision()
         data class Start(val previous: Operation, val applied: Operation, val reason: String) : Decision()
         data class Stop(val reason: String) : Decision()
         /** Betriebsart wurde von Hand geändert: Automatik beendet, nichts zurückstellen. */
@@ -69,6 +72,8 @@ object PvSurplusRule {
 
     /** PV-Werte gelten so lange als aktuell (PV-App ruft alle 15 Minuten ab, plus Puffer). */
     const val MAX_PV_AGE_MS = 40 * 60_000L
+
+    private const val NO_STATUS = "Kein Status von der Wärmepumpe"
 
     /** So lange nach dem Einschalten zählt eine abweichende Betriebsart noch nicht als Handeingriff. */
     const val SETTLE_MS = 5 * 60_000L
@@ -102,31 +107,39 @@ object PvSurplusRule {
         val tankNow = status?.tank?.temperatureNow
         if (run != null) {
             if (!s.enabled) return Decision.Stop("Automatik ausgeschaltet")
-            if (status == null) return Decision.Nothing
+            if (status == null) return Decision.Nothing(NO_STATUS)
             if (status.operation != run.applied) {
                 // Die Pumpe meldet eine Umstellung erst nach einigen Minuten: so lange nicht als Handeingriff werten
-                if (status.fetchedAt - run.startedAt < SETTLE_MS) return Decision.Nothing
+                if (status.fetchedAt - run.startedAt < SETTLE_MS) return Decision.Nothing("Gerade eingeschaltet, die Pumpe stellt noch um")
                 return Decision.Abandon("Betriebsart wurde von Hand auf ${status.operation.label} geändert")
             }
             if (tankNow != null && tankNow >= s.targetTemp) return Decision.Stop("Warmwasser hat $tankNow °C erreicht")
             val runMin = (now - run.startedAt) / 60_000
             if (runMin >= s.maxRunMinutes) return Decision.Stop("Höchstlaufzeit ${s.maxRunMinutes} min erreicht")
-            if (runMin < s.minRunMinutes) return Decision.Nothing
+            if (runMin < s.minRunMinutes) return Decision.Nothing("Warmwasser läuft seit $runMin min, Mindestlaufzeit ${s.minRunMinutes} min")
             if (pv == null || now - pv.time > MAX_PV_AGE_MS) return Decision.Stop("Keine aktuellen PV-Werte")
             val d = draw(pv)
             if (d >= s.stopDrawW) return Decision.Stop("Kein Überschuss mehr (${d.toInt()} W aus Netz/Batterie)")
-            return Decision.Nothing
+            return Decision.Nothing("Warmwasser läuft weiter (${d.toInt()} W aus Netz/Batterie, Stopp ab ${s.stopDrawW} W)")
         }
 
-        if (!s.enabled || status == null || pv == null) return Decision.Nothing
-        if (now - pv.time > MAX_PV_AGE_MS) return Decision.Nothing
-        if (now - lastStopAt < s.cooldownMinutes * 60_000L) return Decision.Nothing
-        if (!status.on || status.holidayTimer || status.faults.isNotEmpty() || status.tank == null) return Decision.Nothing
-        if (tankNow == null || tankNow > s.targetTemp - s.hysteresisK) return Decision.Nothing
+        if (!s.enabled) return Decision.Nothing("Automatik in WP Control ist aus")
+        if (status == null) return Decision.Nothing(NO_STATUS)
+        if (pv == null || now - pv.time > MAX_PV_AGE_MS) return Decision.Nothing("Keine aktuellen PV-Werte")
+        val pause = s.cooldownMinutes * 60_000L - (now - lastStopAt)
+        if (pause > 0) return Decision.Nothing("Pause nach dem letzten Lauf, noch ${(pause + 59_999) / 60_000} min")
+        if (!status.on) return Decision.Nothing("Wärmepumpe ist ausgeschaltet")
+        if (status.holidayTimer) return Decision.Nothing("Urlaubsmodus ist aktiv")
+        if (status.faults.isNotEmpty()) return Decision.Nothing("Wärmepumpe meldet eine Störung")
+        if (status.tank == null || tankNow == null) return Decision.Nothing("Keine Speichertemperatur vorhanden")
+        val startTemp = s.targetTemp - s.hysteresisK
+        if (tankNow > startTemp) return Decision.Nothing("Speicher mit $tankNow °C noch warm genug (Start bis $startTemp °C)")
         val previous = status.operation
-        if (previous == Operation.NONE) return Decision.Nothing
+        if (previous == Operation.NONE) return Decision.Nothing("Heizen, Kühlen und Warmwasser sind aus")
         val avail = available(s, pv)
-        if (avail < s.startSurplusW) return Decision.Nothing
+        if (avail < s.startSurplusW) {
+            return Decision.Nothing("Überschuss zu klein: ${avail.toInt().coerceAtLeast(0)} W (Start ab ${s.startSurplusW} W)")
+        }
         return Decision.Start(previous, withHotWater(previous), "${avail.toInt()} W Überschuss, Speicher $tankNow °C")
     }
 }

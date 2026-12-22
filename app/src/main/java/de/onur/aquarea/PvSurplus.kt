@@ -3,6 +3,7 @@ package de.onur.aquarea
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import de.onur.aquarea.api.PvSurplusRule
 import de.onur.aquarea.api.PvSurplusRule.Decision
 import de.onur.aquarea.api.operation
@@ -18,9 +19,22 @@ import kotlinx.serialization.json.Json
  */
 object PvSurplus {
     const val ACTION_PV_UPDATE = "de.onur.aquarea.PV_UPDATE"
+
+    /** Livetest der PV-App „Nur prüfen“: gleiche Werte und gleiche Regel, es wird nichts geschaltet oder gespeichert. */
+    const val ACTION_PV_TEST = "de.onur.aquarea.PV_TEST"
+
+    /** Antwort an die PV-App (nur bei geordnetem Broadcast): Ergebnis-Code und Felder. */
+    const val RESULT_ANSWERED = 1
+    const val EXTRA_OUTCOME = "outcome"
+    const val EXTRA_REASON = "reason"
+
+    /** Ergebnis einer Auswertung. [code]: start, stop, abandon, nothing oder error. */
+    data class Outcome(val code: String, val reason: String)
+
     private const val ID_NOTE = 2004
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
+    private const val NO_PUMP = "WP Control ist nicht angemeldet oder keine Wärmepumpe gewählt"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("pv_surplus", Context.MODE_PRIVATE)
@@ -55,32 +69,47 @@ object PvSurplus {
         prefs(context).edit().putString("note", "$time · $text").apply()
     }
 
-    /** Neue PV-Werte aus dem Broadcast übernehmen. */
-    fun store(context: Context, intent: Intent): PvSurplusRule.PvReading? {
+    /** PV-Werte aus dem Broadcast lesen (ohne zu speichern). */
+    fun parse(intent: Intent): PvSurplusRule.PvReading? {
         fun d(key: String) = if (intent.hasExtra(key)) intent.getDoubleExtra(key, 0.0) else null
         val grid = d("gridPowerW") ?: return null
-        val r = PvSurplusRule.PvReading(
+        return PvSurplusRule.PvReading(
             gridW = grid,
             batteryW = d("batteryPowerW"),
             batterySocPct = d("batterySocPct"),
             pvW = d("pvPowerW"),
             time = intent.getLongExtra("timeMs", System.currentTimeMillis()),
+            test = intent.getBooleanExtra("test", false),
         )
-        saveReading(context, r)
-        return r
+    }
+
+    /** Neue PV-Werte übernehmen. */
+    fun store(context: Context, r: PvSurplusRule.PvReading) { saveReading(context, r) }
+
+    /** Livetest „Nur prüfen“: sagt, was [evaluate] mit [reading] tun würde. Schaltet und speichert nichts. */
+    fun check(context: Context, reading: PvSurplusRule.PvReading): Outcome = synchronized(lock) {
+        val repo = Repository.get(context)
+        val pump = repo.storage.selectedPump ?: return@synchronized Outcome("error", NO_PUMP)
+        val status = runCatching { repo.client.status(pump) }.getOrNull() ?: repo.storage.status
+        when (val d = PvSurplusRule.decide(settings(context), status, reading, run(context), lastStopAt(context), System.currentTimeMillis())) {
+            is Decision.Nothing -> Outcome("nothing", d.reason)
+            is Decision.Start -> Outcome("start", d.reason)
+            is Decision.Stop -> Outcome("stop", d.reason)
+            is Decision.Abandon -> Outcome("abandon", d.reason)
+        }
     }
 
     /**
      * Regel auswerten und ggf. schalten. Blockiert (Netzwerk), nicht im Main-Thread aufrufen.
      * [freshStatus]: vorher den Status der Pumpe neu laden (beim Broadcast; nach dem eigenen Abruf ist er frisch).
      */
-    fun evaluate(context: Context, freshStatus: Boolean = false) = synchronized(lock) {
+    fun evaluate(context: Context, freshStatus: Boolean = false): Outcome = synchronized(lock) {
         val settings = settings(context)
         val current = run(context)
-        if (!settings.enabled && current == null) return@synchronized
+        if (!settings.enabled && current == null) return@synchronized Outcome("nothing", "Automatik in WP Control ist aus")
         val repo = Repository.get(context)
         val storage = repo.storage
-        val pump = storage.selectedPump ?: return@synchronized
+        val pump = storage.selectedPump ?: return@synchronized Outcome("error", NO_PUMP)
         if (freshStatus) {
             runCatching { repo.client.status(pump) }.getOrNull()?.let {
                 storage.status = it
@@ -89,10 +118,13 @@ object PvSurplus {
         }
         val status = storage.status
         val now = System.currentTimeMillis()
-        when (val d = PvSurplusRule.decide(settings, status, reading(context), current, lastStopAt(context), now)) {
-            Decision.Nothing -> Unit
+        val pv = reading(context)
+        // Im Livetest sollen Notiz und Meldung klar als Test erkennbar sein
+        val test = if (pv?.test == true) "Test: " else ""
+        when (val d = PvSurplusRule.decide(settings, status, pv, current, lastStopAt(context), now)) {
+            is Decision.Nothing -> Outcome("nothing", d.reason)
             is Decision.Start -> {
-                val s = status ?: return@synchronized
+                val s = status ?: return@synchronized Outcome("error", "Kein Status von der Wärmepumpe")
                 try {
                     if (d.applied != d.previous) repo.client.setOperation(pump, s, d.applied)
                     val tankSet = s.tank?.heatSet
@@ -106,15 +138,18 @@ object PvSurplus {
                         forced = settings.forceHotWater && !s.forceHotWater,
                     ))
                     log(repo, d.previous.label, d.applied.label)
-                    note(context, "Warmwasser ein: ${d.reason}")
-                    Watcher.notify(context, ID_NOTE, "PV-Überschuss: Warmwasser an", "${d.reason}. Danach wieder ${d.previous.label}.")
+                    note(context, "${test}Warmwasser ein: ${d.reason}")
+                    Watcher.notify(context, ID_NOTE, "${test}PV-Überschuss: Warmwasser an", "${d.reason}. Danach wieder ${d.previous.label}.")
                     RefreshJob.refreshAfterCommand(context)
+                    Outcome("start", d.reason)
                 } catch (e: Exception) {
-                    note(context, "Einschalten fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
+                    val text = "Einschalten fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}"
+                    note(context, test + text)
+                    Outcome("error", text)
                 }
             }
             is Decision.Stop -> {
-                val r = current ?: return@synchronized
+                val r = current ?: return@synchronized Outcome("nothing", d.reason)
                 try {
                     if (r.forced) repo.client.setForceHotWater(pump, false)
                     r.previousTankSet?.let { repo.client.setTankTemperature(pump, it) }
@@ -126,22 +161,26 @@ object PvSurplus {
                     saveRun(context, null)
                     prefs(context).edit().putLong("last_stop", now).apply()
                     log(repo, r.applied.label, r.previous.label)
-                    note(context, "Zurück auf ${r.previous.label}: ${d.reason}")
-                    Watcher.notify(context, ID_NOTE, "Warmwasser fertig: wieder ${r.previous.label}", d.reason)
+                    note(context, "${test}Zurück auf ${r.previous.label}: ${d.reason}")
+                    Watcher.notify(context, ID_NOTE, "${test}Warmwasser fertig: wieder ${r.previous.label}", d.reason)
                     RefreshJob.refreshAfterCommand(context)
+                    Outcome("stop", d.reason)
                 } catch (e: Exception) {
                     // Lauf bleibt gespeichert: beim nächsten Abruf erneut versuchen
-                    note(context, "Zurückstellen fehlgeschlagen, neuer Versuch beim nächsten Abruf: ${e.message ?: e.javaClass.simpleName}")
+                    val text = "Zurückstellen fehlgeschlagen, neuer Versuch beim nächsten Abruf: ${e.message ?: e.javaClass.simpleName}"
+                    note(context, test + text)
+                    Outcome("error", text)
                 }
             }
             is Decision.Abandon -> {
-                val r = current ?: return@synchronized
+                val r = current ?: return@synchronized Outcome("nothing", d.reason)
                 // Nur „Warmwasser erzwingen“ und das Speicher-Soll zurücknehmen, die Betriebsart bleibt wie von Hand gewählt
                 runCatching { if (r.forced) repo.client.setForceHotWater(pump, false) }
                 runCatching { r.previousTankSet?.let { repo.client.setTankTemperature(pump, it) } }
                 saveRun(context, null)
                 prefs(context).edit().putLong("last_stop", now).apply()
-                note(context, "Beendet: ${d.reason}")
+                note(context, "${test}Beendet: ${d.reason}")
+                Outcome("abandon", d.reason)
             }
         }
     }
@@ -152,16 +191,27 @@ object PvSurplus {
     }
 }
 
-/** Empfängt die PV-Werte der PV-App und wertet die Regel im Hintergrund aus. */
+/** Empfängt die PV-Werte der PV-App, wertet die Regel im Hintergrund aus und antwortet dem Livetest. */
 class PvUpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != PvSurplus.ACTION_PV_UPDATE) return
-        PvSurplus.store(context, intent) ?: return
+        val dryRun = intent.action == PvSurplus.ACTION_PV_TEST
+        if (!dryRun && intent.action != PvSurplus.ACTION_PV_UPDATE) return
+        val reading = PvSurplus.parse(intent) ?: return
+        if (!dryRun) PvSurplus.store(context, reading)
+        val answer = isOrderedBroadcast
         val result = goAsync()
         Thread {
             try {
-                PvSurplus.evaluate(context, freshStatus = true)
-                LwpWidgetProvider.renderAll(context)
+                val outcome = try {
+                    if (dryRun) PvSurplus.check(context, reading) else PvSurplus.evaluate(context, freshStatus = true)
+                } catch (e: Exception) {
+                    PvSurplus.Outcome("error", e.message ?: e.javaClass.simpleName)
+                }
+                if (answer) result.setResult(PvSurplus.RESULT_ANSWERED, null, Bundle().apply {
+                    putString(PvSurplus.EXTRA_OUTCOME, outcome.code)
+                    putString(PvSurplus.EXTRA_REASON, outcome.reason)
+                })
+                if (!dryRun) LwpWidgetProvider.renderAll(context)
             } catch (_: Exception) {
             } finally {
                 result.finish()
