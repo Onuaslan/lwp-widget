@@ -102,6 +102,16 @@ class Storage(context: Context) : SessionStore {
         prefs.edit().putString("daily_stats", json.encodeToString(list)).apply()
     }
 
+    // --- Heizkurve am kältesten Punkt: Vorlauf [curveFlow] bei Außentemperatur [curveOutdoor].
+    // Die Cloud liefert die Kurve nicht, daher in der App einstellbar.
+
+    var curveOutdoor: Int
+        get() = prefs.getInt("curve_outdoor", -14)
+        set(v) = prefs.edit().putInt("curve_outdoor", v).apply()
+    var curveFlow: Int
+        get() = prefs.getInt("curve_flow", 39)
+        set(v) = prefs.edit().putInt("curve_flow", v).apply()
+
     // --- Benachrichtigungen
 
     var notifyFaults: Boolean

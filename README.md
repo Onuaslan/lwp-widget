@@ -58,8 +58,9 @@ Die App bringt eigene Bildschirme für Android Auto mit (Car App Library, Katego
 - **Start:** Kacheln für Status, Betriebsart, Haus, Warmwasser, Verbrauch und Weitere Funktionen
 - **Betriebsart:** Heizen + WW, Heizen, WW, Kühlen + WW, Kühlen
 - **Haus und Warmwasser:** Sollwert mit − / +, gesendet wird 2 s nach dem letzten Tippen
+- **Haus:** zeigt den gemessenen Vorlauf („Vorlauf jetzt“) und getrennt davon den Zielwert der Heizkurve am kältesten Punkt, z. B. „39 °C bei -14 °C“. Diesen Punkt liefert die Cloud nicht, er wird in der Handy-App unter „Heizkurve“ eingestellt
 - **Weitere Funktionen:** Notbetrieb WW, Leise-Modus (Stufe 1–3), Powerful, Heizstab, Urlaubsmodus, Ein/Aus
-- **Verbrauch:** heute und gestern, aufgeteilt nach Heizen, WW, Kühlen
+- **Verbrauch:** heute und gestern mit geschätzten Kosten, aufgeteilt nach Heizen, WW, Kühlen
 
 Weitere Bildschirme: [Status](docs/android-auto/auto-6-status.png), [Haus](docs/android-auto/auto-7-haus.png), [Warmwasser](docs/android-auto/auto-8-warmwasser.png), [Betriebsart](docs/android-auto/auto-2-mode.png), [Verbrauch](docs/android-auto/auto-4-cons.png), [Weitere Funktionen](docs/android-auto/auto-5-extras.png)
 
