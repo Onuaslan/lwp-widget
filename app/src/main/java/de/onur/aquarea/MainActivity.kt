@@ -376,6 +376,7 @@ class MainActivity : Activity() {
         renderHoliday(status)
         renderAnalysis()
         renderTariffSettings()
+        renderCurveSettings()
         renderNotifySettings()
         renderPvSettings()
 
@@ -604,6 +605,36 @@ class MainActivity : Activity() {
             LwpWidgetProvider.renderAll(this)
             if (storage.tariff.mode == de.onur.aquarea.api.TariffMode.AUTO) reload() else render()
         })
+        content.addView(card)
+    }
+
+    /** Kältester Punkt der Heizkurve. Die Cloud liefert ihn nicht; Android Auto zeigt ihn unter „Haus“. */
+    private fun renderCurveSettings() {
+        val storage = repo.storage
+        val card = card()
+        card.addView(text("Heizkurve", bold = true))
+        fun field(label: String, value: Int): EditText {
+            card.addView(text(label, secondary = true, small = true))
+            return EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                setText(value.toString())
+                styleInput()
+            }.also { card.addView(it) }
+        }
+        val outdoor = field("Kälteste Außentemperatur, °C", storage.curveOutdoor)
+        val flow = field("Vorlauf dabei, °C (ohne Verschiebung)", storage.curveFlow)
+        card.addView(gradientButton("Speichern") {
+            val o = outdoor.text.toString().trim().toIntOrNull()?.takeIf { it in -40..20 }
+            val f = flow.text.toString().trim().toIntOrNull()?.takeIf { it in 15..75 }
+            if (o == null || f == null) {
+                toast("Bitte gültige Temperaturen eingeben")
+            } else {
+                storage.curveOutdoor = o
+                storage.curveFlow = f
+                toast("Gespeichert")
+            }
+        })
+        card.addView(text("Nur zur Anzeige in Android Auto unter „Haus“, ändert nichts an der Wärmepumpe.", secondary = true, small = true))
         content.addView(card)
     }
 
