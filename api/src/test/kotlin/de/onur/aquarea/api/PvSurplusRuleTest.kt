@@ -133,6 +133,20 @@ class PvSurplusRuleTest {
         assertEquals(now, PvSurplusRule.surplusSince(on, a, a.time, pv(-2000.0)))
     }
 
+    @Test
+    fun missingBatteryLevelUsesLastKnownForAWhile() {
+        val known = pv(-2000.0, soc = 45.0, time = now - 30 * min)
+        val gap1 = PvSurplusRule.fillBatteryLevel(known, pv(-2000.0, soc = null, time = now - 15 * min))
+        assertEquals(45.0, gap1.batterySocPct)
+        val gap2 = PvSurplusRule.fillBatteryLevel(gap1, pv(-2000.0, soc = null))
+        assertEquals(45.0, gap2.batterySocPct)
+        // Das Alter zählt ab dem letzten echten Wert, nicht ab dem übernommenen
+        assertNull(PvSurplusRule.fillBatteryLevel(gap2, pv(-2000.0, soc = null, time = now + 15 * min)).batterySocPct)
+        // Echter Wert geht immer vor
+        assertEquals(19.0, PvSurplusRule.fillBatteryLevel(known, pv(-2000.0, soc = 19.0)).batterySocPct)
+        assertNull(PvSurplusRule.fillBatteryLevel(null, pv(-2000.0, soc = null)).batterySocPct)
+    }
+
     // ---- Laufender Vorgang ----
 
     @Test

@@ -49,6 +49,8 @@ object PvSurplusRule {
         val pvW: Double? = null,
         /** Zeitpunkt der Messung (Unix-ms). */
         val time: Long,
+        /** Zeitpunkt des Ladestands, falls er aus einem früheren Messwert übernommen wurde. */
+        val socTime: Long? = null,
     )
 
     /** Was die Automatik gerade geschaltet hat (null = nichts aktiv). */
@@ -94,6 +96,16 @@ object PvSurplusRule {
 
     /** Überschuss = PV minus Hausverbrauch = Einspeisung plus Batterieladung (Entladung zieht ab). */
     fun surplus(pv: PvReading): Double = -(pv.gridW ?: 0.0) + (pv.batteryW ?: 0.0)
+
+    /**
+     * Fehlt der Ladestand in [pv], gilt der letzte echte Wert weiter, solange er höchstens [MAX_PV_AGE_MS]
+     * alt ist. Er ändert sich langsam, und ein einzelner Aussetzer soll die 15 Minuten nicht neu starten.
+     */
+    fun fillBatteryLevel(last: PvReading?, pv: PvReading): PvReading {
+        if (pv.batterySocPct != null || last?.batterySocPct == null) return pv
+        val measured = last.socTime ?: last.time
+        return if (pv.time - measured in 0..MAX_PV_AGE_MS) pv.copy(batterySocPct = last.batterySocPct, socTime = measured) else pv
+    }
 
     /** Überschuss und Ladestand passen in diesem Moment. Ohne bekannten Ladestand nie. */
     fun conditionMet(s: Settings, pv: PvReading): Boolean =

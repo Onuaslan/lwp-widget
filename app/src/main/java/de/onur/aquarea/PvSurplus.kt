@@ -75,18 +75,20 @@ object PvSurplus {
     fun store(context: Context, intent: Intent): PvSurplusRule.PvReading? {
         fun d(key: String) = if (intent.hasExtra(key)) intent.getDoubleExtra(key, 0.0) else null
         val grid = d("gridPowerW") ?: return null
-        val r = PvSurplusRule.PvReading(
+        val received = PvSurplusRule.PvReading(
             gridW = grid,
             batteryW = d("batteryPowerW"),
             batterySocPct = d("batterySocPct"),
             pvW = d("pvPowerW"),
             time = intent.getLongExtra("timeMs", System.currentTimeMillis()),
         )
-        synchronized(readingLock) {
-            saveSince(context, PvSurplusRule.surplusSince(settings(context), reading(context), surplusSince(context), r))
+        return synchronized(readingLock) {
+            val last = reading(context)
+            val r = PvSurplusRule.fillBatteryLevel(last, received)
+            saveSince(context, PvSurplusRule.surplusSince(settings(context), last, surplusSince(context), r))
             saveReading(context, r)
+            r
         }
-        return r
     }
 
     /**
