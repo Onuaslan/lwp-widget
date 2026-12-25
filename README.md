@@ -43,7 +43,7 @@ Die Wochen- und Monatsbilder stammen aus einer früheren Vorschau, in der der St
 - Weitere Funktionen: Leise (Stufe 1–3), Powerful, Heizstab, Urlaub, Ein/Aus
 - **Urlaubsmodus planen:** ersten Urlaubstag und Rückkehrtag wählen. Die Comfort Cloud kennt nur Urlaub ein/aus, deshalb schaltet die App den Modus zum geplanten Tag ein und am Rückkehrtag wieder aus.
 - **Benachrichtigungen:** bei einer Störung der Wärmepumpe und wenn der Tagesverbrauch über einem Grenzwert liegt (Standard 35 kWh, einstellbar). Jede Meldung kommt nur einmal.
-- **Außentemperatur gegen Verbrauch:** Auswertung der letzten 90 Tage. Zeigt den Verbrauch pro Temperaturbereich, wie viel mehr die Pumpe pro Grad kälter braucht, und die ungefähre Heizgrenze.
+- **Außentemperatur gegen Verbrauch:** Auswertung der letzten 7, 30, 60, 90, 180 oder 365 Tage (wählbar), fehlende Tage lassen sich nachladen. Zeigt den Verbrauch pro Temperaturbereich, wie viel mehr die Pumpe pro Grad kälter braucht, und die ungefähre Heizgrenze.
 - **Strompreis (brutto):** zwei Preisstufen mit Grenze in kWh pro Jahr und eine Grundpauschale, die anteilig pro Tag eingerechnet werden kann. Voreingestellt sind 15,00 ct/kWh bis 3500 kWh im Jahr, darüber 11,40 ct/kWh, und 64,80 € Grundpauschale im Jahr. Die Preisstufe wird aus dem Jahresverbrauch der Wärmepumpe geschätzt, weil die Cloud den Zähler des ganzen Hauses nicht kennt.
 - **Änderungsprotokoll:** jede Änderung aus App oder Auto wird gesendet, die Pumpe danach neu gelesen und das Ergebnis festgehalten.
 

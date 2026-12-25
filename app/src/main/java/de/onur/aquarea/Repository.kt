@@ -5,9 +5,11 @@ import android.os.Build
 import de.onur.aquarea.api.ComfortCloudClient
 import de.onur.aquarea.api.HeatPump
 import de.onur.aquarea.api.HeatPumpStatus
+import de.onur.aquarea.api.HistoryBackfill
 import de.onur.aquarea.api.NeedsLoginException
 import de.onur.aquarea.api.DailyStat
 import de.onur.aquarea.api.TariffMode
+import de.onur.aquarea.api.toDailyStat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.concurrent.ConcurrentHashMap
@@ -15,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 /** Verbindet API-Client, Speicher und Widget. Alle Methoden blockieren (nicht im Main-Thread aufrufen). */
 class Repository private constructor(private val context: Context) {
@@ -42,6 +45,7 @@ class Repository private constructor(private val context: Context) {
     }
 
     fun logout() {
+        cancelBackfill()
         client.logout()
         storage.clearAll()
         changeLog.clear()
@@ -131,35 +135,68 @@ class Repository private constructor(private val context: Context) {
         for (back in 1L..13L) {
             val date = today.minusDays(back)
             val day = storage.consumption(date.toString())?.takeIf { it.isFinal() } ?: continue
-            val temps = day.hours.mapNotNull { it.outdoorTemp }
-            if (day.total > 0) stats += DailyStat(
-                date.toString(), day.hours.sumOf { it.heat }, day.hours.sumOf { it.cool }, day.hours.sumOf { it.hotWater },
-                temps.takeIf { it.size >= 12 }?.average(),
-            )
+            day.toDailyStat(minTemps = 12)?.let { stats += it }
         }
         // pro Tag: Eintrag mit Temperatur bevorzugen
         storage.putDailyStats(stats.groupBy { it.date }.map { (_, l) -> l.firstOrNull { it.outdoorTemp != null } ?: l.first() })
     }
 
+    /** Stand des Nachladens für die Auswertung: läuft es, und was soll unter dem Diagramm stehen? */
+    data class BackfillState(val running: Boolean = false, val text: String? = null)
+
+    @Volatile
+    var backfillState = BackfillState()
+        private set
+
+    /** Wird bei jeder Änderung von [backfillState] in einem Hintergrund-Thread aufgerufen. */
+    @Volatile
+    var backfillListener: (() -> Unit)? = null
+
+    @Volatile
+    private var backfillCancelled = false
+
+    private fun backfillState(running: Boolean, text: String?) {
+        backfillState = BackfillState(running, text)
+        backfillListener?.invoke()
+    }
+
     /**
-     * Für die Auswertung fehlende Tage (bis [daysBack] zurück) einzeln mit Stundenwerten laden, damit
-     * jeder Tag eine mittlere Außentemperatur hat. Langsam (ein Abruf pro Tag), daher nur auf Knopfdruck.
+     * Für die Auswertung fehlende Tage der letzten [days] Tage laden (siehe [HistoryBackfill]). Läuft in
+     * einem eigenen Thread, unabhängig vom normalen Aktualisieren und vom Neuzeichnen der App.
      */
-    fun backfillHistory(daysBack: Int = 30, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
-        val pump = pump()
-        val have = storage.dailyStats().filter { it.outdoorTemp != null }.map { it.date }.toSet()
-        val missing = (1..daysBack).map { LocalDate.now().minusDays(it.toLong()) }.filter { it.toString() !in have }
-        val stats = mutableListOf<DailyStat>()
-        missing.forEachIndexed { i, date ->
-            onProgress(i + 1, missing.size)
-            val day = runCatching { client.dayConsumption(pump, date) }.getOrNull() ?: return@forEachIndexed
-            val temps = day.hours.mapNotNull { it.outdoorTemp }
-            if (day.total > 0) stats += DailyStat(
-                date.toString(), day.hours.sumOf { it.heat }, day.hours.sumOf { it.cool }, day.hours.sumOf { it.hotWater },
-                temps.takeIf { it.isNotEmpty() }?.average(),
-            )
+    @Synchronized
+    fun startBackfill(days: Int) {
+        if (backfillState.running) return
+        backfillCancelled = false
+        backfillState(true, "Prüfe Monatswerte …")
+        thread(name = "backfill") {
+            val text = try {
+                val pump = pump()
+                HistoryBackfill(
+                    month = { m ->
+                        storage.period(m.toString())?.takeIf { it.isFinal() }
+                            ?: client.monthConsumption(pump, m).also(storage::savePeriod)
+                    },
+                    day = { client.dayConsumption(pump, it) },
+                    known = storage::dailyStats,
+                    // nach dem Abmelden nichts mehr speichern
+                    save = { if (!backfillCancelled) storage.putDailyStats(it) },
+                ).run(days, cancelled = { backfillCancelled }) { i, n -> backfillState(true, "Lade Tag $i von $n …") }.message
+            } catch (e: Exception) {
+                "Laden fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}"
+            }
+            backfillState(false, text)
         }
-        storage.putDailyStats(stats)
+    }
+
+    fun cancelBackfill() {
+        backfillCancelled = true
+        if (backfillState.running) backfillState(true, "Wird angehalten …")
+    }
+
+    /** Ergebnistext eines früheren Ladens ausblenden (z. B. nach Wechsel des Zeitraums). */
+    fun clearBackfillResult() {
+        if (!backfillState.running) backfillState = BackfillState()
     }
 
     /** Führt einen Steuerbefehl aus und lädt danach den Status neu. */

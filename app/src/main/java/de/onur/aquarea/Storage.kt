@@ -90,6 +90,7 @@ class Storage(context: Context) : SessionStore {
     fun dailyStats(): List<DailyStat> =
         cached("daily_stats") { json.decodeFromString<List<DailyStat>>(it) }.orEmpty()
 
+    @Synchronized
     fun putDailyStats(stats: Collection<DailyStat>) {
         if (stats.isEmpty()) return
         val map = dailyStats().associateBy { it.date }.toMutableMap()
@@ -101,6 +102,11 @@ class Storage(context: Context) : SessionStore {
         val list = map.values.sortedBy { it.date }.takeLast(800)
         prefs.edit().putString("daily_stats", json.encodeToString(list)).apply()
     }
+
+    /** Zeitraum der Auswertung in Tagen. */
+    var analysisDays: Int
+        get() = prefs.getInt("analysis_days", 90)
+        set(v) = prefs.edit().putInt("analysis_days", v).apply()
 
     // --- Benachrichtigungen
 

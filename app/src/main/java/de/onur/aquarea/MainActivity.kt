@@ -45,6 +45,9 @@ class MainActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var pull: PullToRefreshLayout
     private var pumps: List<HeatPump> = emptyList()
+    private var analysisCard: LinearLayout? = null
+    private var backfillButton: Button? = null
+    private var backfillInfo: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +77,7 @@ class MainActivity : Activity() {
             v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
             insets
         }
+        repo.backfillListener = onBackfill
         render()
         // Hintergrund-Abruf auch ohne Widget: für Meldungen und den Urlaubsplan
         if (repo.storage.isLoggedIn) {
@@ -130,6 +134,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (repo.backfillListener === onBackfill) repo.backfillListener = null
         executor.shutdown()
         super.onDestroy()
     }
@@ -511,11 +516,42 @@ class MainActivity : Activity() {
 
     /** Außentemperatur gegen Verbrauch: ab wann lohnt sich Heizen, wie viel kostet 1 °C kälter. */
     private fun renderAnalysis() {
-        val storage = repo.storage
-        val stats = storage.dailyStats().filter { it.date >= java.time.LocalDate.now().minusDays(90).toString() }
-        val analysis = de.onur.aquarea.api.HeatingAnalysis.of(stats)
         val card = card()
+        analysisCard = card
+        content.addView(card)
+        fillAnalysis(card)
+    }
+
+    /** Inhalt der Auswertungs-Karte. Wird beim Wechsel des Zeitraums und nach dem Nachladen allein neu gezeichnet. */
+    private fun fillAnalysis(card: LinearLayout) {
+        card.removeAllViews()
+        val storage = repo.storage
+        val days = storage.analysisDays
+        val today = java.time.LocalDate.now()
+        val stats = storage.dailyStats().filter { it.date >= today.minusDays(days.toLong()).toString() && it.date < today.toString() }
+        val analysis = de.onur.aquarea.api.HeatingAnalysis.of(stats)
         card.addView(text("Außentemperatur gegen Verbrauch", bold = true))
+        card.addView(text("Zeitraum: letzte $days Tage", secondary = true, small = true))
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ANALYSIS_DAYS.forEachIndexed { i, d ->
+            chips.addView(TextView(this).apply {
+                val on = d == days
+                text = "$d"
+                contentDescription = "Letzte $d Tage"
+                isSelected = on
+                textSize = 14f
+                gravity = Gravity.CENTER
+                if (on) setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (on) 0xFF0E2328.toInt() else COL_TEXT)
+                background = if (on) gradient(dp(14)) else GradientDrawable().apply { setColor(0x1AFFFFFF); cornerRadius = dp(14).toFloat() }
+                setOnClickListener {
+                    storage.analysisDays = d
+                    repo.clearBackfillResult()
+                    fillAnalysis(card)
+                }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (i > 0) marginStart = dp(6) })
+        }
+        card.addView(chips, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(10) })
         val img = ImageView(this).apply { adjustViewBounds = true }
         val widthPx = resources.displayMetrics.widthPixels - dp(64)
         val heightPx = (widthPx * 0.62f).toInt()
@@ -541,16 +577,33 @@ class MainActivity : Activity() {
         } else {
             card.addView(text("Für die Auswertung braucht es mindestens 3 Tage mit unterschiedlicher Außentemperatur. Bisher: $withTemp.", secondary = true))
         }
-        card.addView(text("Basis: $withTemp Tage der letzten 90 Tage, Heizen ohne Warmwasser.", secondary = true, small = true))
-        val btn = pill("Letzte 30 Tage nachladen") {}
-        btn.setOnClickListener {
-            btn.isEnabled = false
-            background({
-                repo.backfillHistory(30) { i, n -> runOnUiThread { btn.text = "Lade Tag $i von $n …" } }
-            }) { render() }
+        card.addView(text("Basis: $withTemp von $days Tagen, Heizen ohne Warmwasser.", secondary = true, small = true))
+        val button = pill("") {
+            if (repo.backfillState.running) repo.cancelBackfill() else repo.startBackfill(storage.analysisDays)
         }
-        card.addView(btn)
-        content.addView(card)
+        val info = text("", secondary = true, small = true)
+        backfillButton = button
+        backfillInfo = info
+        card.addView(button)
+        card.addView(info)
+        showBackfill()
+    }
+
+    /** Knopf und Statuszeile an den Stand des Nachladens anpassen. */
+    private fun showBackfill() {
+        val state = repo.backfillState
+        backfillButton?.text = if (state.running) "Anhalten" else "Letzte ${repo.storage.analysisDays} Tage nachladen"
+        backfillInfo?.text = state.text.orEmpty()
+        backfillInfo?.visibility = if (state.text == null) View.GONE else View.VISIBLE
+    }
+
+    private val onBackfill: () -> Unit = {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && repo.storage.isLoggedIn) {
+                // während des Ladens nur den Text ändern, am Ende das Diagramm neu zeichnen
+                if (repo.backfillState.running) showBackfill() else analysisCard?.let(::fillAnalysis)
+            }
+        }
     }
 
     private fun floor5(t: Double) = (kotlin.math.floor(t / 5) * 5).toInt()
@@ -979,6 +1032,8 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        /** Wählbare Zeiträume der Auswertung in Tagen. */
+        val ANALYSIS_DAYS = listOf(7, 30, 60, 90, 180, 365)
         const val COL_TEXT = 0xFFEAF6F6.toInt()
         const val COL_SECONDARY = 0xFF8FB3B8.toInt()
     }
