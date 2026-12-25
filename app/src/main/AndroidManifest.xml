@@ -42,13 +42,13 @@
                 android:resource="@xml/lwp_widget_info" />
         </receiver>
 
-        <!-- PV-Werte aus der PV-App (isolar-widget) für „PV-Überschuss → Warmwasser“ -->
+        <!-- Signal der PV-App (isolar-widget): genug Überschuss und Akku, Warmwasser einschalten -->
         <receiver
-            android:name=".PvUpdateReceiver"
+            android:name=".HotWaterSignalReceiver"
             android:exported="true"
             tools:ignore="ExportedReceiver">
             <intent-filter>
-                <action android:name="de.onur.aquarea.PV_UPDATE" />
+                <action android:name="de.onur.aquarea.HOT_WATER_START" />
             </intent-filter>
         </receiver>
 
