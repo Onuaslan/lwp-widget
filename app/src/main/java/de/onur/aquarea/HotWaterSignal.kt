@@ -4,9 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import de.onur.aquarea.api.HotWaterRule
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
  * Signal der PV-App → Warmwasser.
@@ -23,21 +20,18 @@ object HotWaterSignal {
     /** Klappt das Einschalten nicht (kein Netz), wird es so lange beim nächsten Abruf erneut versucht. */
     private const val RETRY_MS = 20 * 60_000L
 
-    @Serializable
-    private data class Settings(val enabled: Boolean = false)
-
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
 
-    // Gleicher Speicher wie in der Vorversion, damit „Automatik einschalten“ nach dem Update erhalten bleibt
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("pv_surplus", Context.MODE_PRIVATE)
 
-    fun enabled(context: Context): Boolean = prefs(context).getString("settings", null)
-        ?.let { runCatching { json.decodeFromString<Settings>(it).enabled }.getOrNull() } ?: false
+    fun enabled(context: Context): Boolean = prefs(context).let {
+        if (it.contains("enabled")) it.getBoolean("enabled", false)
+        else HotWaterRule.enabledInOldSettings(it.getString("settings", null))
+    }
 
     fun setEnabled(context: Context, on: Boolean) {
-        prefs(context).edit().putString("settings", json.encodeToString(Settings(on))).commit()
+        prefs(context).edit().putBoolean("enabled", on).commit()
     }
 
     /** Letzte Aktion als Text für die App („12:05 · Warmwasser eingeschaltet“). */

@@ -1,5 +1,10 @@
 package de.onur.aquarea.api
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
 /**
  * Signal der PV-App → Warmwasser: reine Logik (ohne Android), damit sie testbar ist.
  *
@@ -9,6 +14,11 @@ package de.onur.aquarea.api
 object HotWaterRule {
     /** So viel kälter als das Warmwasser-Soll muss der Speicher mindestens sein. */
     const val MIN_GAP_K = 5
+
+    /** Stand des Schalters aus den Einstellungen der Vorversion (JSON), damit er nach dem Update erhalten bleibt. */
+    fun enabledInOldSettings(json: String?): Boolean = runCatching {
+        Json.parseToJsonElement(json.orEmpty()).jsonObject["enabled"]?.jsonPrimitive?.booleanOrNull
+    }.getOrNull() ?: false
 
     /** Grund, das Signal zu übergehen, oder null = einschalten (auch bei unbekanntem Status). */
     fun skipReason(status: HeatPumpStatus?): String? {
