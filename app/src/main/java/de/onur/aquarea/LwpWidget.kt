@@ -40,7 +40,9 @@ class LwpWidgetProvider : AppWidgetProvider() {
     override fun onDisabled(context: Context) {
         // Der Hintergrund-Abruf läuft weiter, wenn Meldungen oder ein Urlaubsplan ihn brauchen
         val s = Storage(context)
-        if (!s.notifyFaults && !s.notifyLimit && s.holidayFrom == null) RefreshJob.cancelPeriodic(context)
+        // Die PV-Automatik braucht die Abrufe auch ohne Widget, sonst wird am Ziel nicht zurückgestellt
+        val pvActive = PvSurplus.settings(context).enabled || PvSurplus.run(context) != null
+        if (!s.notifyFaults && !s.notifyLimit && s.holidayFrom == null && !pvActive) RefreshJob.cancelPeriodic(context)
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {

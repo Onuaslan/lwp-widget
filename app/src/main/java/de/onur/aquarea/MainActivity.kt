@@ -654,15 +654,20 @@ class MainActivity : Activity() {
             pv == null -> "Noch keine Werte von der PV-App empfangen. Die PV-App schickt sie nach jedem Abruf."
             else -> {
                 val ageMin = (System.currentTimeMillis() - pv.time) / 60_000
-                val surplus = de.onur.aquarea.api.PvSurplusRule.available(s, pv).toInt()
-                val draw = de.onur.aquarea.api.PvSurplusRule.draw(pv).toInt()
-                (if (surplus > 0) "Überschuss $surplus W" else "Bezug $draw W") + " · vor $ageMin min"
+                val surplus = de.onur.aquarea.api.PvSurplusRule.surplus(pv).toInt()
+                val soc = pv.batterySocPct?.let { "Batterie ${it.toInt()} %" } ?: "Batteriestand unbekannt"
+                val since = PvSurplus.surplusSince(this)?.takeIf { run == null }
+                    ?.let { " · Bedingung erfüllt seit ${(pv.time - it) / 60_000} von ${s.surplusMinutes} min" } ?: ""
+                (if (surplus > 0) "Überschuss $surplus W" else "Kein Überschuss (${-surplus} W aus Netz/Batterie)") +
+                    " · $soc · vor $ageMin min$since"
             }
         }
         card.addView(text(info, secondary = true, small = true))
         if (run != null) {
             val since = java.time.Instant.ofEpochMilli(run.startedAt).atZone(java.time.ZoneId.systemDefault()).toLocalTime().toString().take(5)
-            card.addView(text("Läuft seit $since · danach wieder ${run.previous.label}", color = 0xFFFF9A4D.toInt(), small = true))
+            val state = if (run.finishedAt == null) "Läuft seit $since · danach wieder ${run.previous.label}"
+            else "Warmwasser fertig · prüfe, ob wieder ${run.previous.label} läuft"
+            card.addView(text(state, color = 0xFFFF9A4D.toInt(), small = true))
         }
         PvSurplus.lastNote(this)?.let { card.addView(text("Zuletzt: $it", secondary = true, small = true)) }
 
@@ -682,12 +687,11 @@ class MainActivity : Activity() {
             }.also { card.addView(it) }
         }
         val start = num("Einschalten ab Überschuss (W)", s.startSurplusW)
+        val soc = num("Batterie mindestens (%)", s.minSocPct)
+        val wait = num("So lange durchgehend, bevor eingeschaltet wird (min)", s.surplusMinutes)
         val target = num("Warmwasser-Ziel (°C), dann wieder zurück", s.targetTemp)
         val hyst = num("Nur starten, wenn Speicher so viel kälter als das Ziel ist (K)", s.hysteresisK)
-        val stop = num("Abschalten ab Netzbezug + Batterie-Entladung (W)", s.stopDrawW)
-        val minRun = num("Mindestlaufzeit (min)", s.minRunMinutes)
-        val maxRun = num("Höchstlaufzeit (min)", s.maxRunMinutes)
-        val battery = num("Batterieladung zählt als Überschuss ab Ladestand (%, 101 = nie)", s.batteryFullPct)
+        val limit = num("Notbremse, falls das Ziel nie erreicht wird (Stunden)", s.safetyLimitMinutes / 60)
         card.addView(force)
         card.addView(gradientButton("Speichern") {
             fun v(e: EditText, fallback: Int, range: IntRange) = e.text.toString().trim().toIntOrNull()?.coerceIn(range) ?: fallback
@@ -696,10 +700,9 @@ class MainActivity : Activity() {
                 startSurplusW = v(start, s.startSurplusW, 100..20000),
                 targetTemp = v(target, s.targetTemp, 35..65),
                 hysteresisK = v(hyst, s.hysteresisK, 1..20),
-                stopDrawW = v(stop, s.stopDrawW, 0..20000),
-                minRunMinutes = v(minRun, s.minRunMinutes, 0..240),
-                maxRunMinutes = v(maxRun, s.maxRunMinutes, 15..600),
-                batteryFullPct = v(battery, s.batteryFullPct, 0..101),
+                minSocPct = v(soc, s.minSocPct, 0..100),
+                surplusMinutes = v(wait, s.surplusMinutes, 0..120),
+                safetyLimitMinutes = v(limit, s.safetyLimitMinutes / 60, 3..12) * 60,
                 forceHotWater = force.isChecked,
             )
             PvSurplus.saveSettings(this, new)
@@ -709,14 +712,16 @@ class MainActivity : Activity() {
                 askNotificationPermission()
             }
             toast("Gespeichert")
-            // Ausschalten während eines Laufs stellt sofort zurück
+            // Ausschalten während eines Laufs verhindert nur neue Starts, der laufende Vorgang wird fertig gemacht
             background({ PvSurplus.evaluate(this) }) { render() }
         })
         card.addView(text(
-            "Bei genug Überschuss und kaltem Speicher merkt sich die App die Betriebsart (z. B. Heizen), schaltet " +
-                "Warmwasser dazu und stellt das Speicher-Soll auf das Ziel. Ist das Ziel erreicht oder der Überschuss weg " +
-                "(frühestens nach der Mindestlaufzeit), stellt sie alles wieder zurück. Änderst du die Betriebsart in der " +
-                "Zwischenzeit von Hand, bleibt sie so. Die PV-App muss installiert und angemeldet sein.",
+            "Überschuss ist PV-Leistung minus Hausverbrauch, also Einspeisung plus Batterieladung. Passen Überschuss und " +
+                "Batteriestand lange genug, merkt sich die App die Betriebsart (z. B. Heizen) und schaltet Warmwasser ein. " +
+                "Danach läuft es ohne Unterbrechung bis zum Ziel, auch wenn die Sonne weg ist oder du die Automatik " +
+                "ausschaltest. Am Ende prüft die App, ob wieder die vorherige Betriebsart läuft, und stellt sie nur falls " +
+                "nötig um. Selbst beenden kannst du es, indem du eine andere Betriebsart wählst. Die PV-App muss " +
+                "installiert und angemeldet sein.",
             secondary = true, small = true,
         ))
         content.addView(card)
