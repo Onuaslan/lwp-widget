@@ -86,9 +86,20 @@ class MainActivity : Activity() {
     /** Bei jedem Öffnen (auch Rückkehr aus dem Hintergrund) aktualisieren, außer die Daten sind jünger als 30 s. */
     override fun onResume() {
         super.onResume()
+        visible = true
+        Watcher.clearNotifications(this)
+        // Die Meldung aus der Leiste steht jetzt oben in der App
+        if (repo.storage.isLoggedIn && AlertLog(this).unread().isNotEmpty()) render()
         if (!repo.storage.isLoggedIn || loading) return
         val age = System.currentTimeMillis() - (repo.storage.status?.fetchedAt ?: 0L)
         if (age > 30_000) reload()
+    }
+
+    private var visible = false
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
     }
 
     /** Kurze Start-Animation: das Logo zeichnet sich (kalt → warm) und blendet dann aus. Auf Android 12+ folgt sie dem System-Startbild. */
@@ -207,6 +218,7 @@ class MainActivity : Activity() {
             content.addView(spinner)
         }
 
+        renderNewAlerts()
         storage.lastError?.let { content.addView(text("⚠ $it", color = 0xFFFF9A8A.toInt())) }
         if (status == null) {
             content.addView(text("Lade Daten …", secondary = true))
@@ -607,6 +619,23 @@ class MainActivity : Activity() {
         content.addView(card)
     }
 
+    /** Ungelesene Meldungen ganz oben, bis sie mit „Verstanden“ bestätigt sind. */
+    private fun renderNewAlerts() {
+        val log = AlertLog(this)
+        val unread = log.unread()
+        if (unread.isEmpty()) return
+        val card = card()
+        card.addView(text(if (unread.size == 1) "Neue Meldung" else "Neue Meldungen", bold = true))
+        addAlerts(card, unread)
+        card.addView(pill("Verstanden") { log.markRead(unread); render() })
+        content.addView(card)
+    }
+
+    private fun addAlerts(card: LinearLayout, entries: List<AlertLog.Entry>) = entries.forEach {
+        card.addView(text("${it.clock}  ${it.title}", small = true))
+        card.addView(text(it.text, secondary = true, small = true))
+    }
+
     /** Meldungen bei Störung und wenn der Tagesverbrauch über dem Grenzwert liegt. */
     private fun renderNotifySettings() {
         val storage = repo.storage
@@ -639,7 +668,12 @@ class MainActivity : Activity() {
             }
             toast("Gespeichert")
         })
-        card.addView(text("Geprüft wird bei jedem Abruf im Hintergrund (etwa alle 15 Minuten). Jede Meldung kommt nur einmal: eine Störung, bis sie weg ist, der Grenzwert einmal pro Tag.", secondary = true, small = true))
+        card.addView(text("Geprüft wird bei jedem Abruf im Hintergrund (etwa alle 15 Minuten). Jede Meldung kommt nur einmal: eine Störung, bis sie weg ist, der Grenzwert einmal pro Tag. Eine Zahl am App-Symbol ist nur für Störungen vorgesehen und verschwindet, sobald du die App öffnest.", secondary = true, small = true))
+        val read = AlertLog(this).all().filter { it.read }
+        if (read.isNotEmpty()) {
+            card.addView(text("Letzte Meldungen", bold = true, small = true))
+            addAlerts(card, read)
+        }
         content.addView(card)
     }
 
@@ -740,7 +774,12 @@ class MainActivity : Activity() {
             // Monatsdaten für Kosten, Woche und Vorjahresvergleich
             val months = Periods.neededMonths(ViewMode.WEEK, 0) + Periods.neededMonths(ViewMode.MONTH, 0)
             repo.refresh(listOf(0, 1), months).also { runCatching { Watcher.check(this) } }
-        }, always = { loading = false; render() }) {
+        }, always = {
+            loading = false
+            // Was dieser Abruf gemeldet hat, steht schon auf dem Bildschirm
+            if (visible) Watcher.clearNotifications(this)
+            render()
+        }) {
             LwpWidgetProvider.renderAll(this)
         }
     }

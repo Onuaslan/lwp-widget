@@ -18,7 +18,8 @@ import java.util.Locale
  * etwas später kommen.
  */
 object Watcher {
-    private const val CHANNEL = "lwp_alerts"
+    private const val CHANNEL_FAULT = "lwp_alerts"
+    private const val CHANNEL_INFO = "lwp_info"
     private const val ID_FAULT = 2001
     private const val ID_LIMIT = 2002
     private const val ID_HOLIDAY = 2003
@@ -31,11 +32,15 @@ object Watcher {
         // Störung
         val faults = status.faults
         if (faults.isEmpty()) {
+            if (storage.notifiedFault != null) {
+                // Störung ist behoben: alte Meldung samt Zahl am App-Symbol entfernen
+                runCatching { context.getSystemService(NotificationManager::class.java).cancel(ID_FAULT) }
+            }
             storage.notifiedFault = null
         } else {
             val key = faults.joinToString(", ")
             if (storage.notifyFaults && key != storage.notifiedFault) {
-                notify(context, ID_FAULT, "⚠ Wärmepumpe meldet eine Störung", "Fehler $key. Details in der Comfort-Cloud-App.", comfortCloud = true)
+                notify(context, ID_FAULT, "⚠ Störung an der Wärmepumpe", "Fehler $key. Details stehen in der Comfort-Cloud-App.", fault = true)
             }
             storage.notifiedFault = key
         }
@@ -47,8 +52,8 @@ object Watcher {
             storage.notifiedLimitDate = today.toString()
             val euro = Periods.euro(Periods.cost(storage, kwh, today, 1))
             notify(
-                context, ID_LIMIT, "Hoher Verbrauch heute",
-                String.format(Locale.GERMANY, "%.1f kWh, über deinem Grenzwert von %.0f kWh (≈ %s).", kwh, storage.limitKwh, euro),
+                context, ID_LIMIT, "Hoher Stromverbrauch heute",
+                String.format(Locale.GERMANY, "Wärmepumpe: %.1f kWh (≈ %s). Dein Grenzwert sind %.0f kWh, änderbar in der App unter „Benachrichtigungen“.", kwh, euro, storage.limitKwh),
             )
         }
 
@@ -98,26 +103,40 @@ object Watcher {
         }
     }
 
+    /**
+     * Zwei Kanäle: Nur eine Störung darf eine Zahl am App-Symbol auslösen, alles andere ist reiner Status.
+     * Der Status-Kanal hat eine eigene ID, weil Android den Badge eines bestehenden Kanals nicht mehr ändern lässt.
+     */
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Wärmepumpe: Störung und Verbrauch", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Meldungen bei Störung, hohem Tagesverbrauch und zum Urlaubsplan"
-                }
-            )
-        }
+        // Für einen bestehenden Kanal übernimmt Android hier nur Name und Beschreibung
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_FAULT, "Wärmepumpe: Störung", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Meldung, wenn die Wärmepumpe eine Störung hat"
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_INFO, "Wärmepumpe: Verbrauch und Automatik", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Hoher Tagesverbrauch, Urlaubsplan und PV-Überschuss, ohne Zahl am App-Symbol"
+                setShowBadge(false)
+            }
+        )
     }
 
-    fun notify(context: Context, id: Int, title: String, text: String, comfortCloud: Boolean = false) {
+    /** Die App wird angesehen: Meldungen aus der Leiste nehmen, nachlesen geht in der App ([AlertLog]). */
+    fun clearNotifications(context: Context) {
+        runCatching { context.getSystemService(NotificationManager::class.java).cancelAll() }
+    }
+
+    fun notify(context: Context, id: Int, title: String, text: String, fault: Boolean = false) {
+        AlertLog(context).add(title, text)
         val nm = context.getSystemService(NotificationManager::class.java)
         if (!nm.areNotificationsEnabled()) return
         ensureChannel(context)
-        val target = (if (comfortCloud) context.packageManager.getLaunchIntentForPackage(de.onur.aquarea.api.ComfortCloudClient.COMFORT_CLOUD_PACKAGE) else null)
-            ?: Intent(context, MainActivity::class.java)
-        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val target = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(context, id, target, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(context, CHANNEL)
+        val n = Notification.Builder(context, if (fault) CHANNEL_FAULT else CHANNEL_INFO)
             .setSmallIcon(R.drawable.ic_ui_flame)
             .setContentTitle(title)
             .setContentText(text)
