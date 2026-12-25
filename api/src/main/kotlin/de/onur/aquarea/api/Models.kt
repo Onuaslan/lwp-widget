@@ -351,9 +351,23 @@ data class HeatingAnalysis(
     fun heatAt(temp: Double) = (intercept + slope * temp).coerceAtLeast(0.0)
 
     companion object {
-        /** Kleinste Quadrate über Tage mit Außentemperatur; null, wenn zu wenig oder zu gleiche Daten. */
+        /**
+         * Kleinste Quadrate über Tage mit Außentemperatur; null, wenn zu wenig oder zu gleiche Daten.
+         * Modell: unter der Heizgrenze eine Gerade, darüber 0. Sonst würden die heizfreien Sommertage
+         * bei langen Zeiträumen die Gerade verflachen und die Heizgrenze verschieben.
+         */
         fun of(stats: List<DailyStat>): HeatingAnalysis? {
-            val pts = stats.mapNotNull { s -> s.outdoorTemp?.let { it to s.heat } }
+            val pts = stats.mapNotNull { s -> s.outdoorTemp?.let { it to s.heat } }.sortedBy { it.first }
+            val all = line(pts, pts.size) ?: return null
+            fun error(a: HeatingAnalysis) = pts.sumOf { (t, heat) -> (heat - a.heatAt(t)).let { it * it } }
+            // Gerade jeweils nur durch die n kältesten Tage legen, die beste über alle Tage gewinnt
+            return (3 until pts.size)
+                .mapNotNull { n -> line(pts.subList(0, n), pts.size)?.takeIf { it.slope < 0 } }
+                .plus(all)
+                .minBy(::error)
+        }
+
+        private fun line(pts: List<Pair<Double, Double>>, days: Int): HeatingAnalysis? {
             if (pts.size < 3) return null
             val n = pts.size.toDouble()
             val mx = pts.sumOf { it.first } / n
@@ -363,7 +377,7 @@ data class HeatingAnalysis(
             val slope = pts.sumOf { (it.first - mx) * (it.second - my) } / sxx
             val intercept = my - slope * mx
             val limit = if (slope < 0) -intercept / slope else null
-            return HeatingAnalysis(pts.size, -slope, limit, slope, intercept)
+            return HeatingAnalysis(days, -slope, limit, slope, intercept)
         }
     }
 }

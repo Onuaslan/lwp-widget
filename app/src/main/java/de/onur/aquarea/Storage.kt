@@ -87,9 +87,15 @@ class Storage(context: Context) : SessionStore {
 
     // --- Auswertung Außentemperatur gegen Verbrauch: ein Eintrag pro abgeschlossenem Tag
 
+    /** Zeitraum der Auswertung in Tagen. */
+    var analysisDays: Int
+        get() = prefs.getInt("analysis_days", 90)
+        set(v) = prefs.edit().putInt("analysis_days", v).apply()
+
     fun dailyStats(): List<DailyStat> =
         cached("daily_stats") { json.decodeFromString<List<DailyStat>>(it) }.orEmpty()
 
+    @Synchronized
     fun putDailyStats(stats: Collection<DailyStat>) {
         if (stats.isEmpty()) return
         val map = dailyStats().associateBy { it.date }.toMutableMap()
